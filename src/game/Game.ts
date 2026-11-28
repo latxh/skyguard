@@ -177,8 +177,12 @@ export class Game {
   time = 0;
   waveTime = 0;
   camX = 0;
-  /** Half the visible width at the play plane (set by the renderer each frame). */
+  /**
+   * The "screen" the rules use (smart bombs, who may shoot, where enemies spawn): half its width,
+   * and how far ahead of the ship its centre leads as a fraction of that. Set by the camera.
+   */
   viewHalf = 140;
+  leadFrac = 0.42;
   planetDestroyed = false;
   ship: Ship;
   lasers: Laser[] = [];
@@ -424,7 +428,7 @@ export class Game {
 
   private updateCamera(dt: number): void {
     if (this.phase === 'title' || this.phase === 'over' || !this.ship.alive) return;
-    const lead = this.viewHalf * 0.42;
+    const lead = this.viewHalf * this.leadFrac;
     const target = wrapX(this.ship.x + this.ship.turn * lead);
     this.camX = wrapX(this.camX + deltaX(this.camX, target) * ease(3.2, dt));
   }
@@ -496,7 +500,7 @@ export class Game {
     s.y = 40 + this.rand() * 60;
     s.vx = 0;
     s.invuln = 1;
-    this.camX = wrapX(s.x + s.facing * this.viewHalf * 0.42);
+    this.camX = wrapX(s.x + s.facing * this.viewHalf * this.leadFrac);
     if (s.carrying) this.drop(s.carrying);
     s.carrying = null;
     this.emit({ type: 'flash', r: 0.5, g: 0.9, b: 1, a: 0.6 });

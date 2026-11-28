@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-11-28
+
+- Camera views: C / V cycles the side view, a chase cam behind the ship and a cockpit view (with a
+  gunsight), blending smoothly between them; the pick is remembered. Turning round swings the chase
+  cam out over the sea and pans the cockpit view past the mountains. A sea now lies beyond the front
+  cliff (seen from the lane-level views).
+- In the chase and cockpit views the rules' "screen" (smart bombs, who may shoot) runs from just
+  behind the ship to about laser range ahead, and out-of-sight abductions get an ahead / behind alert.
+
 ## 0.2.0 — 2026-11-28
 
 - Difficulty: Easy, Medium (the original tuning) and Hard, picked on the title screen with ← → or

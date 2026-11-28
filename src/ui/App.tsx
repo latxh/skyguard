@@ -4,12 +4,13 @@ import { DIFFICULTIES, isDifficulty } from '../game/difficulty';
 import { Game } from '../game/Game';
 import { Terrain } from '../game/terrain';
 import { Renderer } from '../render/Renderer';
-import { View } from '../render/view';
+import { CAMERA_MODES, CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode } from '../render/view';
 import { drawHud } from './hud';
 import { Keys } from './keys';
 
 const HISCORE_KEY = 'skyguard.hiscore.v1';
 const DIFFICULTY_KEY = 'skyguard.difficulty.v1';
+const CAMERA_KEY = 'skyguard.camera';
 
 /** Hosts the WebGL canvas + the pixel HUD overlay and runs the game loop. */
 export function App() {
@@ -43,6 +44,14 @@ export function App() {
     keys.onAny = () => sfx.unlock();
     const hctx = hud.getContext('2d')!;
     let paused = false;
+    const saved = localStorage.getItem(CAMERA_KEY) as CameraMode;
+    view.mode = CAMERA_MODES.includes(saved) ? saved : 'side';
+    /** The rules' notion of "on screen" follows the camera. */
+    const syncView = () => {
+      const chase = view.mode !== 'side';
+      game.viewHalf = chase ? CHASE_VIEW_HALF : renderer.viewHalf;
+      game.leadFrac = chase ? CHASE_LEAD_FRAC : 0.42;
+    };
     /** `?debug`: freeze the simulation but keep rendering (for screenshots). */
     const debug = { freeze: false };
 
@@ -58,7 +67,7 @@ export function App() {
       hud.style.height = `${h}px`;
       hud.style.left = `${Math.floor((window.innerWidth * dpr - renderer.lw * renderer.scale) / 2) / dpr}px`;
       hud.style.top = `${Math.floor((window.innerHeight * dpr - renderer.lh * renderer.scale) / 2) / dpr}px`;
-      game.viewHalf = renderer.viewHalf;
+      syncView();
     };
     resize();
     window.addEventListener('resize', resize);
@@ -82,6 +91,11 @@ export function App() {
       DIFFICULTIES.forEach((d, i) => {
         if (keys.take(`diff${i + 1}`)) game.setDifficulty(d);
       });
+      if (keys.take('camera')) {
+        view.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(view.mode) + 1) % CAMERA_MODES.length];
+        localStorage.setItem(CAMERA_KEY, view.mode);
+        syncView();
+      }
       const running = !paused && !debug.freeze;
       if (running) {
         game.update(dt, keys.read());

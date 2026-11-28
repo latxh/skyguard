@@ -1,7 +1,7 @@
 /** Keyboard state → game Input (held keys + one-frame presses). */
 import type { Input } from '../game/Game';
 
-const MAP: Record<string, keyof Input | 'pause' | 'mute' | 'diff1' | 'diff2' | 'diff3'> = {
+const MAP: Record<string, keyof Input | 'pause' | 'mute' | 'camera' | 'diff1' | 'diff2' | 'diff3'> = {
   ArrowUp: 'up',
   KeyW: 'up',
   ArrowDown: 'down',
@@ -23,6 +23,8 @@ const MAP: Record<string, keyof Input | 'pause' | 'mute' | 'diff1' | 'diff2' | '
   KeyP: 'pause',
   Escape: 'pause',
   KeyM: 'mute',
+  KeyC: 'camera',
+  KeyV: 'camera',
   Digit1: 'diff1',
   Digit2: 'diff2',
   Digit3: 'diff3',

@@ -88,7 +88,9 @@ export function drawHud(
   }
 
   drawScanner(ctx, g, terrain, W);
-  drawEdgeAlerts(ctx, g, r, W, H, t);
+  if (view.mode === 'side') drawEdgeAlerts(ctx, g, r, W, H, t);
+  else drawChaseAlerts(ctx, g, W, H, t);
+  if (view.firstPerson > 0.5 && g.ship.alive) drawReticle(ctx, g, r);
 
   // Score popups in the world.
   for (const p of view.popups) {
@@ -116,7 +118,7 @@ export function drawHud(
   }
   if (paused) {
     drawTextCentred(ctx, 'PAUSED', W / 2, Math.round(H * 0.45), INK, 2);
-    drawTextCentred(ctx, 'P TO RESUME   M SOUND', W / 2, Math.round(H * 0.45) + 20, DIM);
+    drawTextCentred(ctx, 'P TO RESUME   M SOUND   C CAMERA', W / 2, Math.round(H * 0.45) + 20, DIM);
   }
 }
 
@@ -149,7 +151,7 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
     'ARROWS OR WASD  FLY',
     'SPACE  FIRE',
     'X  SMART BOMB    H  HYPERSPACE',
-    'P  PAUSE    M  SOUND',
+    'C  CAMERA    P  PAUSE    M  SOUND',
   ];
   keys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 46 + i * 10, DIM));
   if (g.hiscore) drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}  ${RULES[g.difficulty].label}`, W / 2, 6, INK);
@@ -229,5 +231,49 @@ function drawEdgeAlerts(
       for (let i = 0; i < 4; i++) ctx.fillRect(3 + i, y - i, 1, i * 2 + 1);
       drawText(ctx, '!', 9, y - 3, RED, 1, null);
     }
+  }
+}
+
+/** Cockpit view: a gunsight where the lasers go, at the edge of their range. */
+function drawReticle(ctx: CanvasRenderingContext2D, g: Game, r: Renderer): void {
+  const s = g.ship;
+  const p = r.project(s.x + s.facing * 160, s.y - 0.5);
+  if (!p) return;
+  const x = Math.round(p[0]);
+  const y = Math.round(p[1]);
+  ctx.fillStyle = 'rgba(124, 255, 240, 0.8)';
+  for (const [dx, dy, w, h] of [
+    [-7, 0, 4, 1],
+    [4, 0, 4, 1],
+    [0, -7, 1, 4],
+    [0, 4, 1, 4],
+  ])
+    ctx.fillRect(x + dx, y + dy, w, h);
+  ctx.fillRect(x, y, 1, 1);
+}
+
+/** Chase and cockpit views: abductions out of sight get an arrow at the top (ahead) or bottom (behind). */
+function drawChaseAlerts(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number, t: number): void {
+  if (Math.floor(t * 4) % 2 || g.phase !== 'play') return;
+  let ahead = false;
+  let behind = false;
+  for (const e of g.enemies) {
+    if (e.kind !== 'lander' || (e.state !== 'lift' && e.state !== 'grab')) continue;
+    const dx = deltaX(g.camX, e.x);
+    if (Math.abs(dx) < g.viewHalf - 6) continue;
+    if (Math.sign(dx) === g.ship.facing) ahead = true;
+    else behind = true;
+  }
+  ctx.fillStyle = RED;
+  const cx = Math.round(W / 2);
+  if (ahead) {
+    const y = 40;
+    for (let i = 0; i < 4; i++) ctx.fillRect(cx - i, y + i, i * 2 + 1, 1);
+    drawText(ctx, '!', cx - 2, y + 6, RED, 1, null);
+  }
+  if (behind) {
+    const y = H - 8;
+    for (let i = 0; i < 4; i++) ctx.fillRect(cx - i, y - i, i * 2 + 1, 1);
+    drawText(ctx, 'BEHIND', cx - Math.round(textWidth('BEHIND') / 2), y - 14, RED, 1, null);
   }
 }

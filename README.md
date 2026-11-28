@@ -23,6 +23,12 @@ pnpm build && pnpm preview   # http://localhost:5202
 | H / L         | hyperspace                        |
 | P / Esc       | pause                             |
 | M             | sound on/off                      |
+| C / V         | camera: side / chase / cockpit    |
+
+The chase cam rides behind the ship looking down the lane; the cockpit view looks down the nose with a
+gunsight. Controls stay the same in every view (left/right fly that way along the ring); when the ship
+turns round the chase cam swings out over the sea and the cockpit view pans past the mountains. The
+choice is remembered.
 
 ## How it's built
 
@@ -32,7 +38,9 @@ pnpm build && pnpm preview   # http://localhost:5202
   per-vertex AO (`voxel.ts`); the terrain is a wrapping voxel heightfield in 16-column chunks
   (`terrainMesh.ts`). The scene renders into a ~270 px tall target, then a post pass adds 1-px outlines at
   depth edges, glow round emissive voxels and ordered dithering, and the image is blown up with NEAREST.
-  The world bends away at the screen edges (planet curvature in the vertex shader).
+  The world bends away at the screen edges (planet curvature in the vertex shader). The cameras (`view.ts`
+  `camera()`) blend eye/target/FOV/curvature between side, chase and cockpit poses; a sea beyond the
+  front cliff draws only from the lane-level views.
 - `src/ui/hud.ts` — HUD + Defender-style scanner on a low-res 2D canvas with a built-in 5×7 bitmap font.
 - `src/audio/sfx.ts` — synthesized WebAudio sound effects.
 
