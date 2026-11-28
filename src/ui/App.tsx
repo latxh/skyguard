@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Sfx } from '../audio/sfx';
+import { DIFFICULTIES, isDifficulty } from '../game/difficulty';
 import { Game } from '../game/Game';
 import { Terrain } from '../game/terrain';
 import { Renderer } from '../render/Renderer';
@@ -8,6 +9,7 @@ import { drawHud } from './hud';
 import { Keys } from './keys';
 
 const HISCORE_KEY = 'skyguard.hiscore.v1';
+const DIFFICULTY_KEY = 'skyguard.difficulty.v1';
 
 /** Hosts the WebGL canvas + the pixel HUD overlay and runs the game loop. */
 export function App() {
@@ -28,7 +30,13 @@ export function App() {
     const terrain = new Terrain();
     const view = new View(renderer, terrain);
     const game = new Game();
-    game.hiscore = Number(localStorage.getItem(HISCORE_KEY) ?? 0) || 0;
+    // High scores per difficulty (the first build kept one score: it counts as medium).
+    for (const d of DIFFICULTIES) {
+      const legacy = d === 'medium' ? localStorage.getItem(HISCORE_KEY) : null;
+      game.hiscores[d] = Number(localStorage.getItem(`${HISCORE_KEY}.${d}`) ?? legacy ?? 0) || 0;
+    }
+    const savedDifficulty = localStorage.getItem(DIFFICULTY_KEY);
+    if (isDifficulty(savedDifficulty)) game.difficulty = savedDifficulty;
     const sfx = new Sfx();
     sfx.muted = localStorage.getItem('skyguard.muted') === '1';
     const keys = new Keys();
@@ -71,6 +79,9 @@ export function App() {
         sfx.muted = !sfx.muted;
         localStorage.setItem('skyguard.muted', sfx.muted ? '1' : '0');
       }
+      DIFFICULTIES.forEach((d, i) => {
+        if (keys.take(`diff${i + 1}`)) game.setDifficulty(d);
+      });
       const running = !paused && !debug.freeze;
       if (running) {
         game.update(dt, keys.read());
@@ -79,7 +90,10 @@ export function App() {
         sfx.handle(events);
         if (game.score > game.hiscore) {
           game.hiscore = game.score;
-          localStorage.setItem(HISCORE_KEY, String(game.hiscore));
+          localStorage.setItem(`${HISCORE_KEY}.${game.difficulty}`, String(game.hiscore));
+        }
+        if (localStorage.getItem(DIFFICULTY_KEY) !== game.difficulty) {
+          localStorage.setItem(DIFFICULTY_KEY, game.difficulty);
         }
       } else {
         keys.read();

@@ -1,7 +1,7 @@
 /** Keyboard state → game Input (held keys + one-frame presses). */
 import type { Input } from '../game/Game';
 
-const MAP: Record<string, keyof Input | 'pause' | 'mute'> = {
+const MAP: Record<string, keyof Input | 'pause' | 'mute' | 'diff1' | 'diff2' | 'diff3'> = {
   ArrowUp: 'up',
   KeyW: 'up',
   ArrowDown: 'down',
@@ -23,6 +23,9 @@ const MAP: Record<string, keyof Input | 'pause' | 'mute'> = {
   KeyP: 'pause',
   Escape: 'pause',
   KeyM: 'mute',
+  Digit1: 'diff1',
+  Digit2: 'diff2',
+  Digit3: 'diff3',
 };
 
 export class Keys {
@@ -75,6 +78,7 @@ export class Keys {
       bomb: this.take('bomb'),
       hyper: this.take('hyper'),
       start: this.take('start') || this.take('fire'),
+      menu: (this.take('right') ? 1 : 0) - (this.take('left') ? 1 : 0),
     };
     return input;
   }

@@ -2,18 +2,8 @@
  * Skyguard's rules: the ship, its lasers, the humans on the ground, and the aliens that drop out of
  * the sky to carry them off. Pure simulation — no rendering, no DOM — so it can be unit tested.
  */
-import {
-  CEILING_Y,
-  DROP_OFF_Y,
-  GROUND_Y,
-  SAFE_FALL,
-  SHIP_MIN_Y,
-  WORLD_W,
-  clamp,
-  deltaX,
-  ease,
-  wrapX,
-} from './world';
+import { CEILING_Y, DROP_OFF_Y, GROUND_Y, SHIP_MIN_Y, WORLD_W, clamp, deltaX, ease, wrapX } from './world';
+import { RULES, type Difficulty, type DifficultyRules } from './difficulty';
 
 export type Phase = 'title' | 'play' | 'waveEnd' | 'dead' | 'over';
 
@@ -27,6 +17,8 @@ export interface Input {
   bomb: boolean;
   hyper: boolean;
   start: boolean;
+  /** Title screen: −1 / +1 to step the difficulty. */
+  menu: number;
 }
 
 export const NO_INPUT: Input = {
@@ -38,6 +30,7 @@ export const NO_INPUT: Input = {
   bomb: false,
   hyper: false,
   start: false,
+  menu: 0,
 };
 
 export type SfxName =
@@ -176,9 +169,11 @@ export class Game {
   phase: Phase = 'title';
   wave = 0;
   score = 0;
-  hiscore = 0;
   lives = 3;
   bombs = 3;
+  difficulty: Difficulty = 'medium';
+  /** Best score per difficulty. */
+  hiscores: Record<Difficulty, number> = { easy: 0, medium: 0, hard: 0 };
   time = 0;
   waveTime = 0;
   camX = 0;
@@ -226,6 +221,26 @@ export class Game {
     };
   }
 
+  /** The current difficulty's knobs. */
+  get D(): DifficultyRules {
+    return RULES[this.difficulty];
+  }
+
+  get hiscore(): number {
+    return this.hiscores[this.difficulty];
+  }
+
+  set hiscore(v: number) {
+    this.hiscores[this.difficulty] = v;
+  }
+
+  /** Pick a difficulty on the title screen. */
+  setDifficulty(d: Difficulty): void {
+    if (this.phase !== 'title' || d === this.difficulty) return;
+    this.difficulty = d;
+    this.sfx('catch');
+  }
+
   // ---------------------------------------------------------------- lifecycle
 
   /** Title screen: the planet ticks along with a few landers and no ship. */
@@ -243,8 +258,8 @@ export class Game {
 
   newGame(): void {
     this.score = 0;
-    this.lives = 3;
-    this.bombs = 3;
+    this.lives = this.D.lives;
+    this.bombs = this.D.bombs;
     this.wave = 0;
     this.nextBonus = BONUS_EVERY;
     this.planetDestroyed = false;
@@ -284,9 +299,9 @@ export class Game {
       this.spawnHumans();
       this.emit({ type: 'planet' });
     }
-    this.toSpawn = Math.min(30, 10 + (this.wave - 1) * 3);
+    this.toSpawn = Math.max(4, Math.round(Math.min(30, 10 + (this.wave - 1) * 3) * this.D.landers));
     this.spawnT = 1.2;
-    this.baiterT = 45;
+    this.baiterT = this.D.baiter;
     const bombers = Math.min(this.wave - 1, 4);
     for (let i = 0; i < bombers; i++) {
       const x = wrapX(this.ship.x + WORLD_W * (0.25 + (0.5 * i) / Math.max(1, bombers)));
@@ -340,9 +355,9 @@ export class Game {
       r: RADIUS[kind],
       cruiseY: 55 + this.rand() * 50,
       dir: this.rand() < 0.5 ? 1 : -1,
-      fireT: 1.5 + this.rand() * 2.5,
+      fireT: (1.5 + this.rand() * 2.5) / this.D.fire,
       mineT: 1 + this.rand(),
-      huntT: (3 + this.rand() * 7) * Math.max(0.3, 1 - (this.wave - 1) * 0.12),
+      huntT: (3 + this.rand() * 7) * Math.max(0.3, 1 - (this.wave - 1) * 0.12) * this.D.hunt,
       target: null,
       seed: this.rand() * 100,
       dead: false,
@@ -371,6 +386,11 @@ export class Game {
     switch (this.phase) {
       case 'title':
         this.camX = wrapX(this.camX + 34 * dt);
+        if (input.menu) {
+          const order: Difficulty[] = ['easy', 'medium', 'hard'];
+          const i = Math.max(0, Math.min(2, order.indexOf(this.difficulty) + input.menu));
+          this.setDifficulty(order[i]);
+        }
         if (input.start) this.newGame();
         break;
       case 'play':
@@ -489,7 +509,7 @@ export class Game {
       if (this.spawnT <= 0) {
         const batch = Math.min(5, this.toSpawn);
         this.toSpawn -= batch;
-        this.spawnT = 9;
+        this.spawnT = this.D.spawnGap;
         for (let i = 0; i < batch; i++) {
           // Drop in away from the ship, but not so far you never meet them.
           const off = (this.viewHalf + 30 + this.rand() * 700) * (this.rand() < 0.5 ? -1 : 1);
@@ -503,7 +523,7 @@ export class Game {
     // Baiters hurry you along if a wave drags on.
     this.baiterT -= dt;
     if (this.baiterT <= 0 && this.enemies.length) {
-      this.baiterT = 14;
+      this.baiterT = Math.max(10, this.D.baiter * 0.3);
       const side = this.rand() < 0.5 ? -1 : 1;
       this.addEnemy('baiter', this.ship.x + side * (this.viewHalf + 50), 40 + this.rand() * 60, 'chase');
     }
@@ -605,7 +625,7 @@ export class Game {
         e.fireT -= dt;
         if (e.fireT <= 0) {
           const rate = e.kind === 'lander' ? 1 : e.kind === 'mutant' ? 1.8 : 2.4;
-          e.fireT = (1.6 + this.rand() * 2.4) / (rate * (1 + this.wave * 0.08));
+          e.fireT = (1.6 + this.rand() * 2.4) / (rate * (1 + this.wave * 0.08) * this.D.fire);
           this.fireAt(e);
         }
       }
@@ -615,10 +635,10 @@ export class Game {
 
   private fireAt(e: Enemy): void {
     const s = this.ship;
-    const dx = deltaX(e.x, s.x) + s.vx * 0.35;
+    const dx = deltaX(e.x, s.x) + s.vx * this.D.lead;
     const dy = s.y - e.y;
     const d = Math.hypot(dx, dy) || 1;
-    const sp = BULLET_SPEED * (1 + this.wave * 0.04);
+    const sp = BULLET_SPEED * (1 + this.wave * 0.04) * this.D.bullet;
     this.bullets.push({ x: e.x, y: e.y, vx: (dx / d) * sp, vy: (dy / d) * sp, t: 0 });
     this.sfx('enemyShot');
   }
@@ -628,7 +648,7 @@ export class Game {
       this.mutate(e);
       return;
     }
-    const speed = 22 + this.wave * 1.5;
+    const speed = (22 + this.wave * 1.5) * this.D.speed;
     switch (e.state) {
       case 'drop': {
         // Falling out of the sky.
@@ -688,7 +708,7 @@ export class Game {
       case 'lift': {
         const h = e.target!;
         e.vx = Math.sin(e.t * 2 + e.seed) * 4;
-        e.vy = 10 + this.wave * 0.6;
+        e.vy = (10 + this.wave * 0.6) * this.D.lift;
         h.x = e.x;
         h.y = e.y - LIFT_HUMAN_GAP;
         if (e.y >= CEILING_Y) {
@@ -747,7 +767,7 @@ export class Game {
       return;
     }
     const fast = e.kind === 'baiter';
-    const max = (fast ? 160 : 105) + this.wave * 4;
+    const max = ((fast ? 160 : 105) + this.wave * 4) * this.D.speed;
     if (shipThere) {
       const dx = deltaX(e.x, s.x);
       const want = clamp(dx * (fast ? 3 : 1.6), -max, max);
@@ -765,7 +785,7 @@ export class Game {
     e.vy = (e.cruiseY + Math.sin(e.t * 0.8 + e.seed) * 18 - e.y) * 1.5;
     e.mineT -= dt;
     if (e.mineT <= 0) {
-      e.mineT = 1.6 + this.rand() * 0.8;
+      e.mineT = (1.6 + this.rand() * 0.8) / this.D.mines;
       if (Math.abs(deltaX(e.x, this.ship.x)) < 600 && this.mines.length < 40) {
         this.mines.push({ x: e.x, y: e.y, t: 0 });
       }
@@ -788,10 +808,11 @@ export class Game {
           h.y = GROUND_Y;
           break;
         case 'falling': {
-          h.vy = Math.max(-FALL_MAX, h.vy - FALL_G * dt);
+          h.vy = Math.max(-FALL_MAX * this.D.fall, h.vy - FALL_G * this.D.fall * dt);
           h.y += h.vy * dt;
           if (s.alive && this.phase === 'play' && !s.carrying) {
-            if (Math.abs(deltaX(s.x, h.x)) < 10 && Math.abs(s.y - 7 - h.y) < 9) {
+            const reach = this.D.catch;
+            if (Math.abs(deltaX(s.x, h.x)) < reach && Math.abs(s.y - 7 - h.y) < reach - 1) {
               h.state = 'carried';
               s.carrying = h;
               this.addScore(500, h.x, h.y + 6);
@@ -801,7 +822,7 @@ export class Game {
           }
           if (h.y <= GROUND_Y) {
             h.y = GROUND_Y;
-            if (h.fallFrom - GROUND_Y > SAFE_FALL) {
+            if (h.fallFrom - GROUND_Y > this.D.safeFall) {
               h.state = 'dead';
               h.deadT = 0;
               this.emit({ type: 'explode', x: h.x, y: h.y + 2, kind: 'human' });
@@ -840,7 +861,7 @@ export class Game {
     const s = this.ship;
     if (!s.alive || s.invuln > 0) return;
     const hit = (x: number, y: number, rx: number, ry: number) =>
-      Math.abs(deltaX(s.x, x)) < 8 + rx && Math.abs(s.y - y) < 2.5 + ry;
+      Math.abs(deltaX(s.x, x)) < (8 + rx) * this.D.hitbox && Math.abs(s.y - y) < (2.5 + ry) * this.D.hitbox;
     for (const e of this.enemies) {
       if (e.dead || (e.state === 'drop' && e.y > CEILING_Y)) continue;
       if (hit(e.x, e.y, e.r * 0.7, e.r * 0.7)) {
@@ -879,7 +900,7 @@ export class Game {
     }
     const s = this.ship;
     s.alive = true;
-    s.invuln = 2.5;
+    s.invuln = this.D.invuln;
     s.y = 64;
     s.vx = 0;
     s.vy = 0;

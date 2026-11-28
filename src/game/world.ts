@@ -13,8 +13,6 @@ export const CEILING_Y = 128;
 export const SHIP_MIN_Y = 7;
 /** A carried human is set down once the ship flies this low. */
 export const DROP_OFF_Y = 16;
-/** A falling human survives a drop from this high (measured from where they started falling). */
-export const SAFE_FALL = 40;
 
 /** x wrapped into [0, WORLD_W). */
 export function wrapX(x: number): number {

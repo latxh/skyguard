@@ -156,3 +156,52 @@ describe('the planet', () => {
     expect(dropping.every((e) => e.y > CEILING_Y || e.state === 'drop')).toBe(true);
   });
 });
+
+describe('difficulty', () => {
+  it('easy gives more ships and bombs, hard fewer bombs', () => {
+    const g = new Game(rng(3));
+    g.setDifficulty('easy');
+    g.newGame();
+    expect([g.lives, g.bombs]).toEqual([5, 5]);
+    g.startAttract();
+    g.setDifficulty('hard');
+    g.newGame();
+    expect([g.lives, g.bombs]).toEqual([3, 2]);
+  });
+
+  it('can only be changed on the title screen', () => {
+    const g = new Game(rng(3));
+    g.newGame();
+    g.setDifficulty('hard');
+    expect(g.difficulty).toBe('medium');
+  });
+
+  it('on easy a human survives a fall that kills on medium', () => {
+    for (const [d, survives] of [
+      ['easy', true],
+      ['medium', false],
+    ] as const) {
+      const g = new Game(rng(4));
+      g.setDifficulty(d);
+      g.newGame();
+      g.addEnemy('bomber', g.ship.x + WORLD_W / 2, 100, 'roam').mineT = 1e9;
+      const h = g.humans[0];
+      h.state = 'falling';
+      h.y = 60;
+      h.fallFrom = 60;
+      h.vy = 0;
+      g.ship.x = wrapX(h.x + WORLD_W / 2);
+      for (let i = 0; i < 600 && h.state === 'falling'; i++) g.update(1 / 60, NO_INPUT);
+      expect((h.state as string) === 'walk').toBe(survives);
+    }
+  });
+
+  it('keeps a high score per difficulty', () => {
+    const g = new Game(rng(3));
+    g.hiscores.easy = 100;
+    g.setDifficulty('easy');
+    expect(g.hiscore).toBe(100);
+    g.setDifficulty('hard');
+    expect(g.hiscore).toBe(0);
+  });
+});

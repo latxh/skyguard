@@ -1,4 +1,5 @@
 /** The HUD, drawn at native low-res pixels on a 2D overlay: score, ships, bombs, scanner, banners. */
+import { DIFFICULTIES, RULES } from '../game/difficulty';
 import type { Game } from '../game/Game';
 import { CEILING_Y, deltaX, WORLD_W } from '../game/world';
 import { drawText, drawTextCentred, textWidth } from '../render/font';
@@ -71,6 +72,8 @@ export function drawHud(
   // Wave + humans left, top right.
   const waveText = `WAVE ${g.wave}`;
   drawText(ctx, waveText, W - 6 - textWidth(waveText), 5, INK);
+  const diff = RULES[g.difficulty].label;
+  drawText(ctx, diff, W - 6 - textWidth(waveText) - 8 - textWidth(diff), 5, DIM);
   for (let i = 0; i < g.humans.length; i++) {
     const h = g.humans[i];
     const c =
@@ -102,7 +105,13 @@ export function drawHud(
     if (g.subMessage) drawTextCentred(ctx, g.subMessage, W / 2, y + 20, INK);
   }
   if (g.phase === 'over') {
-    drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}`, W / 2, Math.round(H * 0.36) + 34, DIM);
+    drawTextCentred(
+      ctx,
+      `${RULES[g.difficulty].label} HIGH SCORE ${g.hiscore}`,
+      W / 2,
+      Math.round(H * 0.36) + 34,
+      DIM,
+    );
     if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER', W / 2, Math.round(H * 0.62), INK);
   }
   if (paused) {
@@ -112,14 +121,30 @@ export function drawHud(
 }
 
 function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number, t: number): void {
-  const y = Math.round(H * 0.56);
+  const y = Math.round(H * 0.5);
   // Dark bands behind the text so it reads over the scenery.
   ctx.fillStyle = 'rgba(8, 4, 26, 0.6)';
-  ctx.fillRect(0, y - 5, W, 46);
+  ctx.fillRect(0, y - 5, W, 66);
   ctx.fillRect(0, H - 51, W, 46);
   drawTextCentred(ctx, 'THE ALIENS ARE TAKING OUR PEOPLE', W / 2, y, INK);
   drawTextCentred(ctx, 'SHOOT THEM DOWN  CATCH THE FALLING  BRING THEM HOME', W / 2, y + 11, DIM);
-  if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER TO START', W / 2, y + 30, GOLD);
+  // Difficulty picker.
+  const items = DIFFICULTIES.map((d) => RULES[d].label);
+  const gap = 14;
+  const total = items.reduce((a, s) => a + textWidth(s), 0) + gap * (items.length - 1);
+  let x = Math.round(W / 2 - total / 2);
+  DIFFICULTIES.forEach((d, i) => {
+    const on = d === g.difficulty;
+    const w = textWidth(items[i]);
+    if (on) {
+      ctx.fillStyle = GOLD;
+      ctx.fillRect(x - 3, y + 23, w + 6, 11);
+    }
+    drawText(ctx, items[i], x, y + 25, on ? '#1a0f3a' : DIM, 1, on ? null : undefined);
+    x += w + gap;
+  });
+  drawTextCentred(ctx, '< >  OR 1 2 3  TO CHOOSE', W / 2, y + 38, DIM);
+  if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER TO START', W / 2, y + 50, GOLD);
   const keys = [
     'ARROWS OR WASD  FLY',
     'SPACE  FIRE',
@@ -127,7 +152,7 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
     'P  PAUSE    M  SOUND',
   ];
   keys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 46 + i * 10, DIM));
-  if (g.hiscore) drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}`, W / 2, 6, INK);
+  if (g.hiscore) drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}  ${RULES[g.difficulty].label}`, W / 2, 6, INK);
 }
 
 /** Defender's scanner: the whole planet in a strip, centred on the camera. */

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 — 2026-11-28
+
+- Difficulty: Easy, Medium (the original tuning) and Hard, picked on the title screen with ← → or
+  1 2 3 and remembered. Easy gives 5 ships and 5 smart bombs, fewer and slower landers that wait
+  longer before hunting and lift people more slowly, rare slow shots that don't lead you, slower
+  falling humans that survive drops from much higher, a bigger catch radius, a smaller hit box and
+  longer invulnerability after a respawn. Hard turns everything the other way.
+- High scores are kept per difficulty; the difficulty shows next to the wave number.
+
 ## 0.1.0 — 2026-11-28
 
 First playable prototype.
