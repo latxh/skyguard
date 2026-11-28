@@ -1,0 +1,383 @@
+/**
+ * The renderer: draws a frame description into a low-resolution target (≈270 px tall), runs a
+ * pixel-art post pass (outlines, glow, dither) and blows it up to the canvas with NEAREST filtering.
+ */
+import { WORLD_W, deltaX } from '../game/world';
+import { BoxList, Program } from './gl';
+import { lookAt, model, multiply, perspective, type Mat4 } from './mat4';
+import {
+  BOX_FS,
+  BOX_VS,
+  FULLSCREEN_VS,
+  GLOW_FS,
+  MESH_FS,
+  MESH_VS,
+  POST_FS,
+  SHADOW_FS,
+  SHADOW_VS,
+  SKY_FS,
+} from './shaders';
+import { CHUNK_W, CHUNKS } from './terrainMesh';
+import { FLOATS_PER_VERTEX, type MeshData, VoxelGrid, voxelMesh, hex } from './voxel';
+
+export interface ModelDraw {
+  mesh: string;
+  x: number;
+  y: number;
+  z?: number;
+  ry?: number;
+  rz?: number;
+  rx?: number;
+  s?: number;
+  /** rgb multiplier + white flash amount. */
+  tint?: [number, number, number, number];
+}
+
+export interface Frame {
+  camX: number;
+  camY: number;
+  time: number;
+  models: ModelDraw[];
+  boxes: BoxList;
+  glows: BoxList;
+  shadows: BoxList;
+  flash: [number, number, number, number];
+  shake: [number, number];
+  danger: number;
+  terrain: boolean;
+}
+
+/** Target height of the low-resolution image in pixels. */
+const TARGET_H = 270;
+export const FOV_Y = (38 * Math.PI) / 180;
+const EYE_UP = 36;
+const EYE_BACK = 205;
+const NEAR = 10;
+const FAR = 1000;
+/** Planet curvature: drop in y per unit² of distance from the camera centre. */
+const CURVE = 0.00055;
+const SUN = (() => {
+  const v = [-0.45, 0.75, 0.5];
+  const l = Math.hypot(v[0], v[1], v[2]);
+  return v.map((c) => c / l);
+})();
+const FOG = hex('#6a4294').rgb;
+
+interface GpuMesh {
+  vao: WebGLVertexArrayObject;
+  count: number;
+}
+
+export class Renderer {
+  readonly gl: WebGL2RenderingContext;
+  /** Low-res size and the integer upscale factor. */
+  lw = 1;
+  lh = 1;
+  scale = 1;
+  private meshes = new Map<string, GpuMesh>();
+  private chunks: GpuMesh[] = [];
+  private mesh: Program;
+  private box: Program;
+  private glow: Program;
+  private shadow: Program;
+  private sky: Program;
+  private post: Program;
+  private boxVao: WebGLVertexArrayObject;
+  private boxInst: WebGLBuffer;
+  private boxCount: number;
+  private quadVao: WebGLVertexArrayObject;
+  private quadInst: WebGLBuffer;
+  private emptyVao: WebGLVertexArrayObject;
+  private fboA: WebGLFramebuffer | null = null;
+  private fboB: WebGLFramebuffer | null = null;
+  private colA: WebGLTexture | null = null;
+  private depA: WebGLTexture | null = null;
+  private colB: WebGLTexture | null = null;
+  private vp: Mat4 = new Float32Array(16);
+  private eye = [0, 0, 0];
+  private camX = 0;
+  private m = new Float32Array(16);
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext('webgl2', {
+      antialias: false,
+      alpha: false,
+      depth: false,
+      powerPreference: 'high-performance',
+    });
+    if (!gl) throw new Error('WebGL2 is not available');
+    this.gl = gl;
+    this.mesh = new Program(gl, MESH_VS, MESH_FS, 'mesh');
+    this.box = new Program(gl, BOX_VS, BOX_FS, 'box');
+    this.glow = new Program(gl, BOX_VS, GLOW_FS, 'glow');
+    this.shadow = new Program(gl, SHADOW_VS, SHADOW_FS, 'shadow');
+    this.sky = new Program(gl, FULLSCREEN_VS, SKY_FS, 'sky');
+    this.post = new Program(gl, FULLSCREEN_VS, POST_FS, 'post');
+
+    // Unit cube for instanced boxes.
+    const cube = voxelMesh(new VoxelGrid(1, 1, 1).set(0, 0, 0, 1), [hex('#000'), hex('#fff')], 1, true, 0);
+    this.boxInst = gl.createBuffer()!;
+    this.boxVao = this.meshVao(cube, this.boxInst);
+    this.boxCount = cube.indices.length;
+    // Unit quad (xz) for shadows.
+    const quad: MeshData = {
+      vertices: new Float32Array([
+        -0.5, 0, -0.5, 0, 1, 0, 0, 0, 0, 0, -0.5, 0, 0.5, 0, 1, 0, 0, 0, 0, 0, 0.5, 0, 0.5, 0, 1, 0, 0, 0, 0,
+        0, 0.5, 0, -0.5, 0, 1, 0, 0, 0, 0, 0,
+      ]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    };
+    this.quadInst = gl.createBuffer()!;
+    this.quadVao = this.meshVao(quad, this.quadInst);
+    this.emptyVao = gl.createVertexArray()!;
+  }
+
+  /** Upload a mesh: interleaved vertices, optional per-instance buffer at locations 3–5. */
+  private meshVao(m: MeshData, instances?: WebGLBuffer): WebGLVertexArrayObject {
+    const gl = this.gl;
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    const vb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+    gl.bufferData(gl.ARRAY_BUFFER, m.vertices, gl.STATIC_DRAW);
+    const stride = FLOATS_PER_VERTEX * 4;
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 24);
+    const ib = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.indices, gl.STATIC_DRAW);
+    if (instances) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+      const is = 10 * 4;
+      for (const [loc, size, off] of [
+        [3, 3, 0],
+        [4, 3, 12],
+        [5, 4, 24],
+      ]) {
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, is, off);
+        gl.vertexAttribDivisor(loc, 1);
+      }
+    }
+    gl.bindVertexArray(null);
+    return vao;
+  }
+
+  addMesh(name: string, m: MeshData): void {
+    this.meshes.set(name, { vao: this.meshVao(m), count: m.indices.length });
+  }
+
+  setTerrain(chunks: MeshData[]): void {
+    this.chunks = chunks.map((m) => ({ vao: this.meshVao(m), count: m.indices.length }));
+  }
+
+  /** Match the canvas to the window and size the low-res targets. */
+  resize(cssW: number, cssH: number, dpr: number): void {
+    const gl = this.gl;
+    const w = Math.max(1, Math.round(cssW * dpr));
+    const h = Math.max(1, Math.round(cssH * dpr));
+    this.canvas.width = w;
+    this.canvas.height = h;
+    this.scale = Math.max(1, Math.round(h / TARGET_H));
+    const lw = Math.ceil(w / this.scale);
+    const lh = Math.ceil(h / this.scale);
+    if (lw === this.lw && lh === this.lh && this.fboA) return;
+    this.lw = lw;
+    this.lh = lh;
+    for (const t of [this.colA, this.depA, this.colB]) if (t) gl.deleteTexture(t);
+    for (const f of [this.fboA, this.fboB]) if (f) gl.deleteFramebuffer(f);
+    const tex = (internal: number, format: number, type: number) => {
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internal, lw, lh, 0, format, type, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    this.colA = tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+    this.depA = tex(gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT);
+    this.colB = tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+    this.fboA = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboA);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colA, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.depA, 0);
+    this.fboB = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboB);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colB, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  get aspect(): number {
+    return this.lw / this.lh;
+  }
+
+  /** Half the visible width at the play plane (z = 0). */
+  get viewHalf(): number {
+    return Math.hypot(EYE_UP, EYE_BACK) * Math.tan(FOV_Y / 2) * this.aspect;
+  }
+
+  private camera(f: Frame): void {
+    this.camX = f.camX;
+    this.eye = [f.camX + f.shake[0], f.camY + EYE_UP + f.shake[1], EYE_BACK];
+    const view = lookAt(this.eye, [f.camX + f.shake[0] * 0.5, f.camY + f.shake[1] * 0.5, 0], [0, 1, 0]);
+    this.vp = multiply(perspective(FOV_Y, this.aspect, NEAR, FAR), view);
+  }
+
+  /** World point → low-res pixel (y down), or null when behind the camera. */
+  project(x: number, y: number, z = 0): [number, number] | null {
+    const dx = deltaX(this.camX, x);
+    const wx = this.camX + dx;
+    const wy = y - dx * dx * CURVE;
+    const m = this.vp;
+    const cx = m[0] * wx + m[4] * wy + m[8] * z + m[12];
+    const cy = m[1] * wx + m[5] * wy + m[9] * z + m[13];
+    const cw = m[3] * wx + m[7] * wy + m[11] * z + m[15];
+    if (cw <= 0) return null;
+    return [((cx / cw) * 0.5 + 0.5) * this.lw, (1 - ((cy / cw) * 0.5 + 0.5)) * this.lh];
+  }
+
+  private litUniforms(p: Program, f: Frame): void {
+    p.m4('uVP', this.vp)
+      .f('uCamX', this.camX)
+      .f('uCurve', CURVE)
+      .f('uSun', SUN[0], SUN[1], SUN[2])
+      .f('uEye', this.eye[0], this.eye[1], this.eye[2])
+      .f(
+        'uFogCol',
+        FOG[0] * (1 - f.danger) + 0.35 * f.danger,
+        FOG[1] * (1 - f.danger) + 0.06 * f.danger,
+        FOG[2] * (1 - f.danger) + 0.1 * f.danger,
+      )
+      .f('uFogStart', 215)
+      .f('uFogDensity', 0.0052)
+      .f('uTint', 1, 1, 1, 0);
+  }
+
+  private drawBoxes(list: BoxList, vao: WebGLVertexArrayObject, buf: WebGLBuffer, count: number): void {
+    if (!list.count) return;
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, list.data.subarray(0, list.count * 10), gl.DYNAMIC_DRAW);
+    gl.bindVertexArray(vao);
+    gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0, list.count);
+  }
+
+  render(f: Frame): void {
+    const gl = this.gl;
+    if (!this.fboA) return;
+    this.camera(f);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboA);
+    gl.viewport(0, 0, this.lw, this.lh);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearDepth(1);
+    gl.depthMask(true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // Sky.
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    const hz = this.project(f.camX, 0, -3000);
+    this.sky
+      .use()
+      .f('uRes', this.lw, this.lh)
+      .f('uHorizon', hz ? 1 - hz[1] / this.lh : 0.3)
+      .f('uScroll', ((f.camX % WORLD_W) / WORLD_W) * 2400)
+      .f('uTime', f.time)
+      .f('uDanger', f.danger);
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+
+    // Terrain chunks near the camera (mountains at the back reach about twice as wide).
+    this.mesh.use();
+    this.litUniforms(this.mesh, f);
+    if (f.terrain) {
+      const reach = this.viewHalf * 2.6 + CHUNK_W;
+      for (let c = 0; c < CHUNKS; c++) {
+        const cx = c * CHUNK_W + CHUNK_W / 2;
+        const dx = deltaX(f.camX, cx);
+        if (Math.abs(dx) > reach) continue;
+        const ch = this.chunks[c];
+        if (!ch) continue;
+        this.mesh.m4('uModel', model(f.camX + dx - CHUNK_W / 2, 0, 0, 0, 0, 0, 1, this.m));
+        gl.bindVertexArray(ch.vao);
+        gl.drawElements(gl.TRIANGLES, ch.count, gl.UNSIGNED_INT, 0);
+      }
+    }
+    // Models.
+    for (const d of f.models) {
+      const g = this.meshes.get(d.mesh);
+      if (!g) continue;
+      const x = f.camX + deltaX(f.camX, d.x);
+      this.mesh.m4('uModel', model(x, d.y, d.z ?? 0, d.ry ?? 0, d.rz ?? 0, d.rx ?? 0, d.s ?? 1, this.m));
+      const t = d.tint;
+      if (t) this.mesh.f('uTint', t[0], t[1], t[2], t[3]);
+      gl.bindVertexArray(g.vao);
+      gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
+      if (t) this.mesh.f('uTint', 1, 1, 1, 0);
+    }
+    // Instanced boxes (particles, lasers, bullets).
+    this.box.use();
+    this.litUniforms(this.box, f);
+    this.drawBoxes(f.boxes, this.boxVao, this.boxInst, this.boxCount);
+
+    // Shadows (alpha blend, leave the emissive mask alone).
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.colorMask(true, true, true, false);
+    gl.disable(gl.CULL_FACE);
+    this.shadow.use().m4('uVP', this.vp).f('uCamX', this.camX).f('uCurve', CURVE);
+    this.drawBoxes(f.shadows, this.quadVao, this.quadInst, 6);
+    gl.colorMask(true, true, true, true);
+
+    // Additive glows (tractor beams).
+    gl.blendFunc(gl.ONE, gl.ONE);
+    this.glow.use().m4('uVP', this.vp).f('uCamX', this.camX).f('uCurve', CURVE).f('uTime', f.time);
+    this.drawBoxes(f.glows, this.boxVao, this.boxInst, this.boxCount);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+
+    // Post into B.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboB);
+    gl.disable(gl.DEPTH_TEST);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.colA);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.depA);
+    this.post
+      .use()
+      .i('uColor', 0)
+      .i('uDepth', 1)
+      .f('uNearFar', NEAR, FAR)
+      .f('uRes', this.lw, this.lh)
+      .f('uFlash', f.flash[0], f.flash[1], f.flash[2], f.flash[3]);
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+
+    // Blow up to the canvas, centred, nearest-neighbour.
+    const W = this.lw * this.scale;
+    const H = this.lh * this.scale;
+    const ox = Math.floor((this.canvas.width - W) / 2);
+    const oy = Math.floor((this.canvas.height - H) / 2);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.fboB);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, this.lw, this.lh, ox, oy, ox + W, oy + H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+}

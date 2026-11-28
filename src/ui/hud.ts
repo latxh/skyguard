@@ -1,0 +1,208 @@
+/** The HUD, drawn at native low-res pixels on a 2D overlay: score, ships, bombs, scanner, banners. */
+import type { Game } from '../game/Game';
+import { CEILING_Y, deltaX, WORLD_W } from '../game/world';
+import { drawText, drawTextCentred, textWidth } from '../render/font';
+import type { Renderer } from '../render/Renderer';
+import type { View } from '../render/view';
+import type { Terrain } from '../game/terrain';
+
+const INK = '#f4f0ff';
+const GOLD = '#ffd34a';
+const DIM = '#9d8fc9';
+const RED = '#ff5a4e';
+
+const DOT: Record<string, string> = {
+  lander: '#5fd94e',
+  mutant: '#ff5ce8',
+  bomber: '#6f8cff',
+  baiter: '#7cfff0',
+  human: '#ffb08a',
+  ship: '#ffffff',
+};
+
+function shipIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.fillStyle = '#e9edf5';
+  ctx.fillRect(x, y + 1, 7, 2);
+  ctx.fillRect(x + 1, y, 2, 1);
+  ctx.fillStyle = '#e5412f';
+  ctx.fillRect(x + 2, y + 2, 4, 1);
+  ctx.fillStyle = '#59e2ff';
+  ctx.fillRect(x + 4, y, 2, 1);
+}
+
+function bombIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(x + 1, y, 1, 3);
+  ctx.fillRect(x, y + 1, 3, 1);
+}
+
+function humanIcon(ctx: CanvasRenderingContext2D, x: number, y: number, color: string): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 1, y, 1, 1);
+  ctx.fillRect(x, y + 1, 3, 2);
+  ctx.fillRect(x, y + 3, 1, 1);
+  ctx.fillRect(x + 2, y + 3, 1, 1);
+}
+
+export function drawHud(
+  ctx: CanvasRenderingContext2D,
+  g: Game,
+  view: View,
+  r: Renderer,
+  terrain: Terrain,
+  paused: boolean,
+): void {
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = false;
+  const t = g.time;
+
+  if (g.phase === 'title') {
+    drawTitle(ctx, g, W, H, t);
+    return;
+  }
+
+  // Score + ships + bombs, top left.
+  drawText(ctx, String(g.score).padStart(7, '0'), 6, 5, INK);
+  for (let i = 0; i < Math.min(g.lives, 6); i++) shipIcon(ctx, 6 + i * 9, 15);
+  for (let i = 0; i < Math.min(g.bombs, 8); i++) bombIcon(ctx, 6 + i * 5, 21);
+
+  // Wave + humans left, top right.
+  const waveText = `WAVE ${g.wave}`;
+  drawText(ctx, waveText, W - 6 - textWidth(waveText), 5, INK);
+  for (let i = 0; i < g.humans.length; i++) {
+    const h = g.humans[i];
+    const c =
+      h.state === 'dead'
+        ? '#4a3d66'
+        : h.state === 'lifted' || h.state === 'grabbed'
+          ? Math.floor(t * 6) % 2
+            ? RED
+            : '#ffb08a'
+          : '#ffb08a';
+    humanIcon(ctx, W - 6 - (g.humans.length - i) * 5, 15, c);
+  }
+
+  drawScanner(ctx, g, terrain, W);
+  drawEdgeAlerts(ctx, g, r, W, H, t);
+
+  // Score popups in the world.
+  for (const p of view.popups) {
+    const s = r.project(p.x, p.y + p.t * 14);
+    if (!s) continue;
+    if (p.t > 0.9 && Math.floor(p.t * 20) % 2) continue;
+    drawTextCentred(ctx, p.text, s[0], s[1], GOLD);
+  }
+
+  // Banners.
+  if (g.messageT > 0 && g.message) {
+    const y = Math.round(H * 0.36);
+    drawTextCentred(ctx, g.message, W / 2, y, g.phase === 'over' ? RED : GOLD, 2);
+    if (g.subMessage) drawTextCentred(ctx, g.subMessage, W / 2, y + 20, INK);
+  }
+  if (g.phase === 'over') {
+    drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}`, W / 2, Math.round(H * 0.36) + 34, DIM);
+    if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER', W / 2, Math.round(H * 0.62), INK);
+  }
+  if (paused) {
+    drawTextCentred(ctx, 'PAUSED', W / 2, Math.round(H * 0.45), INK, 2);
+    drawTextCentred(ctx, 'P TO RESUME   M SOUND', W / 2, Math.round(H * 0.45) + 20, DIM);
+  }
+}
+
+function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number, t: number): void {
+  const y = Math.round(H * 0.56);
+  // Dark bands behind the text so it reads over the scenery.
+  ctx.fillStyle = 'rgba(8, 4, 26, 0.6)';
+  ctx.fillRect(0, y - 5, W, 46);
+  ctx.fillRect(0, H - 51, W, 46);
+  drawTextCentred(ctx, 'THE ALIENS ARE TAKING OUR PEOPLE', W / 2, y, INK);
+  drawTextCentred(ctx, 'SHOOT THEM DOWN  CATCH THE FALLING  BRING THEM HOME', W / 2, y + 11, DIM);
+  if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER TO START', W / 2, y + 30, GOLD);
+  const keys = [
+    'ARROWS OR WASD  FLY',
+    'SPACE  FIRE',
+    'X  SMART BOMB    H  HYPERSPACE',
+    'P  PAUSE    M  SOUND',
+  ];
+  keys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 46 + i * 10, DIM));
+  if (g.hiscore) drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}`, W / 2, 6, INK);
+}
+
+/** Defender's scanner: the whole planet in a strip, centred on the camera. */
+function drawScanner(ctx: CanvasRenderingContext2D, g: Game, terrain: Terrain, W: number): void {
+  const sw = Math.min(Math.round(W * 0.42), 240) & ~1;
+  const sh = 30;
+  const sx = Math.round((W - sw) / 2);
+  const sy = 4;
+  ctx.fillStyle = 'rgba(10, 4, 30, 0.72)';
+  ctx.fillRect(sx, sy, sw, sh);
+  ctx.fillStyle = '#6d5c92';
+  ctx.fillRect(sx - 1, sy - 1, sw + 2, 1);
+  ctx.fillRect(sx - 1, sy + sh, sw + 2, 1);
+  ctx.fillRect(sx - 1, sy, 1, sh);
+  ctx.fillRect(sx + sw, sy, 1, sh);
+  const toX = (x: number) => sx + sw / 2 + (deltaX(g.camX, x) / WORLD_W) * sw;
+  const toY = (y: number) => sy + sh - 2 - (y / (CEILING_Y + 8)) * (sh - 4);
+  // Mountains.
+  if (!g.planetDestroyed) {
+    ctx.fillStyle = '#4a3d76';
+    for (let px = 0; px < sw; px++) {
+      const wx = g.camX + ((px - sw / 2) / sw) * WORLD_W;
+      const hgt = terrain.skylineAt(wx) * 0.35;
+      const y = Math.round(toY(hgt));
+      ctx.fillRect(sx + px, y, 1, sy + sh - 1 - y);
+    }
+  }
+  // The visible window.
+  const vw = Math.max(4, Math.round(((g.viewHalf * 2) / WORLD_W) * sw));
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  const vx = Math.round(sx + sw / 2 - vw / 2);
+  ctx.fillRect(vx, sy, 2, 1);
+  ctx.fillRect(vx, sy + sh - 1, 2, 1);
+  ctx.fillRect(vx + vw - 2, sy, 2, 1);
+  ctx.fillRect(vx + vw - 2, sy + sh - 1, 2, 1);
+  ctx.fillRect(vx, sy, 1, 3);
+  ctx.fillRect(vx + vw - 1, sy, 1, 3);
+  ctx.fillRect(vx, sy + sh - 3, 1, 3);
+  ctx.fillRect(vx + vw - 1, sy + sh - 3, 1, 3);
+  const dot = (x: number, y: number, c: string, size = 1) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(Math.round(toX(x)), Math.round(toY(y)), size, size);
+  };
+  for (const h of g.humans) {
+    if (h.state === 'dead') continue;
+    const blink = (h.state === 'lifted' || h.state === 'grabbed') && Math.floor(g.time * 6) % 2;
+    dot(h.x, h.y + 2, blink ? RED : DOT.human);
+  }
+  for (const e of g.enemies) dot(e.x, Math.min(e.y, CEILING_Y), DOT[e.kind], 2);
+  if (g.ship.alive) dot(g.ship.x, g.ship.y, DOT.ship, 2);
+}
+
+/** Arrows at the screen edge pointing to landers carrying someone off. */
+function drawEdgeAlerts(
+  ctx: CanvasRenderingContext2D,
+  g: Game,
+  r: Renderer,
+  W: number,
+  H: number,
+  t: number,
+): void {
+  if (Math.floor(t * 4) % 2 || g.phase !== 'play') return;
+  for (const e of g.enemies) {
+    if (e.kind !== 'lander' || (e.state !== 'lift' && e.state !== 'grab')) continue;
+    const dx = deltaX(g.camX, e.x);
+    if (Math.abs(dx) < g.viewHalf - 6) continue;
+    const p = r.project(g.camX + Math.sign(dx) * g.viewHalf, e.y);
+    const y = Math.max(44, Math.min(H - 20, p ? p[1] : H / 2));
+    ctx.fillStyle = RED;
+    if (dx > 0) {
+      for (let i = 0; i < 4; i++) ctx.fillRect(W - 4 - i, y - i, 1, i * 2 + 1);
+      drawText(ctx, '!', W - 13, y - 3, RED, 1, null);
+    } else {
+      for (let i = 0; i < 4; i++) ctx.fillRect(3 + i, y - i, 1, i * 2 + 1);
+      drawText(ctx, '!', 9, y - 3, RED, 1, null);
+    }
+  }
+}

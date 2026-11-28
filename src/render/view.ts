@@ -1,0 +1,417 @@
+/** Turns game state into a render Frame each tick, and owns the purely visual effects. */
+import type { Enemy, Game, GameEvent } from '../game/Game';
+import { NZ, TV, Z_BACK } from '../game/terrain';
+import { CEILING_Y, deltaX, wrapX } from '../game/world';
+import { textRows } from './font';
+import { BoxList } from './gl';
+import {
+  baiterModel,
+  bomberModel,
+  humanModel,
+  landerModel,
+  mutantModel,
+  PAL,
+  PALETTE,
+  shipModel,
+  textModel,
+} from './models';
+import { Particles } from './particles';
+import type { Frame, ModelDraw, Renderer } from './Renderer';
+import { buildChunk, CHUNKS } from './terrainMesh';
+import { voxelMesh } from './voxel';
+import type { Terrain } from '../game/terrain';
+
+const col = (i: number) => PALETTE[i].rgb;
+const DEBRIS: Record<string, number[][]> = {
+  lander: [col(PAL.green), col(PAL.greenDark), col(PAL.gold), col(PAL.cyanGlow)],
+  mutant: [col(PAL.magenta), col(PAL.purple), col(PAL.eye)],
+  bomber: [col(PAL.blue), col(PAL.blueDark), col(PAL.flame)],
+  baiter: [col(PAL.green), col(PAL.greenDark), col(PAL.cyanGlow)],
+  ship: [col(PAL.hull), col(PAL.steel), col(PAL.red), col(PAL.flame), col(PAL.gold)],
+  human: [col(PAL.skin), col(PAL.shirtA), col(PAL.pants)],
+};
+
+export interface Popup {
+  x: number;
+  y: number;
+  text: string;
+  t: number;
+}
+
+/** Voxel sizes per model. */
+const SIZE = { ship: 1.15, enemy: 1.15, human: 0.78, logo: 2.3 };
+export const LOGO_TEXT = 'SKYGUARD';
+
+export class View {
+  readonly particles = new Particles();
+  readonly popups: Popup[] = [];
+  private boxes = new BoxList();
+  private glows = new BoxList();
+  private shadows = new BoxList();
+  private shake = 0;
+  private flash: [number, number, number, number] = [0, 0, 0, 0];
+  private danger = 0;
+  private trailT = 0;
+  private camRef = 0;
+
+  constructor(
+    r: Renderer,
+    private readonly terrain: Terrain,
+  ) {
+    const P = PALETTE;
+    r.addMesh('ship', voxelMesh(shipModel(), P, SIZE.ship));
+    r.addMesh('lander', voxelMesh(landerModel(), P, SIZE.enemy));
+    r.addMesh('mutant', voxelMesh(mutantModel(), P, SIZE.enemy));
+    r.addMesh('bomber', voxelMesh(bomberModel(), P, SIZE.enemy));
+    r.addMesh('baiter', voxelMesh(baiterModel(), P, SIZE.enemy));
+    for (let v = 0; v < 4; v++) r.addMesh(`human${v}`, voxelMesh(humanModel(v), P, SIZE.human, false));
+    r.addMesh('logo', voxelMesh(textModel(textRows(LOGO_TEXT), 3), P, SIZE.logo, true, 0.03));
+    const chunks = [];
+    for (let c = 0; c < CHUNKS; c++) chunks.push(buildChunk(terrain, c));
+    r.setTerrain(chunks);
+  }
+
+  handle(events: GameEvent[], game: Game): void {
+    for (const e of events) {
+      switch (e.type) {
+        case 'explode': {
+          const big = e.kind === 'ship';
+          const small = e.kind === 'human';
+          this.particles.burst(
+            e.x,
+            e.y,
+            DEBRIS[e.kind],
+            big ? 160 : small ? 24 : 70,
+            big ? 90 : small ? 30 : 65,
+            big ? 1.8 : small ? 0.8 : 1.4,
+            big ? 2 : 1.1,
+          );
+          if (!small)
+            this.particles.burst(
+              e.x,
+              e.y,
+              [col(PAL.white), col(PAL.gold)],
+              big ? 40 : 14,
+              big ? 120 : 80,
+              0.9,
+              0.35,
+            );
+          break;
+        }
+        case 'popup':
+          this.popups.push({ x: e.x, y: e.y, text: e.text, t: 0 });
+          break;
+        case 'flash':
+          this.flash = [e.r, e.g, e.b, Math.max(this.flash[3], e.a)];
+          break;
+        case 'shake':
+          this.shake = Math.max(this.shake, e.amount);
+          break;
+        case 'spawn':
+          for (let k = 0; k < 16; k++) {
+            this.particles.spawn(
+              e.x + (Math.random() - 0.5) * 14,
+              e.y - Math.random() * 10,
+              0,
+              0,
+              -20 - Math.random() * 20,
+              0,
+              0.8,
+              1,
+              col(PAL.cyanGlow),
+              1,
+              0,
+            );
+          }
+          break;
+        case 'planet':
+          if (game.planetDestroyed) this.explodePlanet(game);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  /** The ground in view bursts into voxels. */
+  private explodePlanet(game: Game): void {
+    const t = this.terrain;
+    for (let k = 0; k < 900; k++) {
+      const x = game.camX + (Math.random() - 0.5) * game.viewHalf * 2.4;
+      const i = Math.floor(wrapX(x) / TV);
+      const row = Math.floor(Math.random() * NZ);
+      const h = t.at(i, row);
+      const z = Z_BACK + (row + 0.5) * TV;
+      if (z < -90) continue;
+      const c = h > 4 ? [0.42, 0.36, 0.58] : Math.random() < 0.5 ? [0.25, 0.6, 0.33] : [0.43, 0.3, 0.22];
+      this.particles.spawn(
+        x,
+        h * TV,
+        z,
+        (Math.random() - 0.5) * 60,
+        40 + Math.random() * 90,
+        (Math.random() - 0.5) * 40,
+        2.5 + Math.random() * 1.5,
+        TV * (0.5 + Math.random() * 0.6),
+        c,
+        Math.random() < 0.08 ? 1 : 0,
+        50,
+      );
+    }
+  }
+
+  frame(game: Game, dt: number): Frame {
+    this.camRef = game.camX;
+    this.particles.update(dt);
+    this.boxes.clear();
+    this.glows.clear();
+    this.shadows.clear();
+    this.shake *= Math.exp(-6 * dt);
+    this.flash[3] *= Math.exp(-5 * dt);
+    this.danger += ((game.planetDestroyed ? 1 : 0) - this.danger) * (1 - Math.exp(-1.5 * dt));
+    for (const p of this.popups) p.t += dt;
+    while (this.popups.length && this.popups[0].t > 1.2) this.popups.shift();
+
+    const models: ModelDraw[] = [];
+    const t = game.time;
+    const camX = game.camX;
+    const s = game.ship;
+    const near = (x: number, m = 60) => Math.abs(deltaX(camX, x)) < game.viewHalf * 1.3 + m;
+
+    // Title logo floats in front of the planet.
+    if (game.phase === 'title') {
+      models.push({
+        mesh: 'logo',
+        x: camX,
+        y: 84 + Math.sin(t * 1.3) * 2.5,
+        z: 40,
+        ry: Math.sin(t * 0.7) * 0.18,
+        rx: -0.12 + Math.sin(t * 0.9) * 0.05,
+      });
+    }
+
+    // Ship.
+    this.trailT += dt;
+    if (s.alive && game.phase !== 'title' && game.phase !== 'over') {
+      const blink = s.invuln > 0 && Math.floor(t * 14) % 2 === 0;
+      const ry = ((1 - s.turn) / 2) * Math.PI;
+      if (!blink) {
+        models.push({
+          mesh: 'ship',
+          x: s.x,
+          y: s.y,
+          ry,
+          rz: s.vy * 0.0035,
+          rx: Math.sin(((1 - s.turn) / 2) * Math.PI) * 0.8,
+        });
+      }
+      // Engine flame while thrusting.
+      const back = s.x - s.turn * 11;
+      if (s.thrusting) {
+        const len = 3 + Math.random() * 4;
+        this.boxes.push(
+          camX + deltaX(camX, back - s.facing * len * 0.5),
+          s.y - 0.5,
+          0,
+          len,
+          1.6,
+          1.6,
+          1,
+          0.6 + Math.random() * 0.3,
+          0.2,
+          1,
+        );
+        if (this.trailT > 0.02) {
+          this.particles.spawn(
+            back,
+            s.y - 0.5 + (Math.random() - 0.5) * 1.5,
+            0,
+            -s.facing * 40 + s.vx * 0.4,
+            (Math.random() - 0.5) * 6,
+            0,
+            0.35,
+            1.1,
+            Math.random() < 0.5 ? col(PAL.flame) : col(PAL.gold),
+            1,
+            0,
+          );
+        }
+      }
+      this.shadow(s.x, s.y, 9);
+    }
+
+    // Lasers: long streaks, white-hot head fading to magenta.
+    for (const l of game.lasers) {
+      const len = Math.max(0.5, l.head - l.tail);
+      const seg = [
+        [0, 0.25, [1, 1, 1]],
+        [0.25, 0.6, [0.5, 1, 1]],
+        [0.6, 1, [1, 0.4, 0.9]],
+      ] as const;
+      for (const [a, b, c] of seg) {
+        const x0 = l.head - len * a;
+        const x1 = l.head - len * b;
+        const mid = l.x0 + (l.dir * (x0 + x1)) / 2;
+        this.boxes.push(camX + deltaX(camX, mid), l.y, 0, Math.abs(x0 - x1), 0.7, 0.7, c[0], c[1], c[2], 1);
+      }
+    }
+
+    // Enemies.
+    for (const e of game.enemies) {
+      if (!near(e.x)) continue;
+      this.drawEnemy(e, t, models);
+    }
+
+    // Humans.
+    for (const h of game.humans) {
+      if (h.state === 'dead' || !near(h.x)) continue;
+      const mesh = `human${h.variant % 4}`;
+      const wiggle = h.state === 'lifted' || h.state === 'grabbed' ? Math.sin(t * 18 + h.id) * 0.35 : 0;
+      const tumble = h.state === 'falling' ? t * 5 : 0;
+      const ry =
+        h.state === 'walk'
+          ? h.dir > 0
+            ? 0
+            : Math.PI
+          : h.state === 'carried'
+            ? ((1 - s.turn) / 2) * Math.PI
+            : 0.6;
+      const bob = h.state === 'walk' ? Math.abs(Math.sin(t * 8 + h.id)) * 0.4 : 0;
+      models.push({ mesh, x: h.x, y: h.y + bob, ry, rz: wiggle + tumble });
+      this.shadow(h.x, h.y, 2.6);
+    }
+
+    // Enemy bullets and mines.
+    for (const b of game.bullets) {
+      if (!near(b.x)) continue;
+      const on = Math.floor(t * 16 + b.t * 7) % 2;
+      this.boxes.push(camX + deltaX(camX, b.x), b.y, 0, 1.8, 1.8, 1.8, 1, on ? 1 : 0.3, on ? 1 : 0.3, 1);
+    }
+    for (const m of game.mines) {
+      if (!near(m.x)) continue;
+      const on = Math.floor(t * 6 + m.t) % 2 && m.t > 0.4;
+      const fade = m.t > 7 ? Math.floor(m.t * 12) % 2 : 1;
+      if (fade)
+        this.boxes.push(
+          camX + deltaX(camX, m.x),
+          m.y,
+          0,
+          2.2,
+          2.2,
+          2.2,
+          on ? 1 : 0.7,
+          on ? 0.95 : 0.15,
+          on ? 0.95 : 0.2,
+          1,
+        );
+    }
+
+    this.particles.write(this.boxes, camX);
+    if (this.trailT > 0.02) this.trailT = 0;
+
+    const shakeA = this.shake;
+    return {
+      camX,
+      camY: 58,
+      time: t,
+      models,
+      boxes: this.boxes,
+      glows: this.glows,
+      shadows: this.shadows,
+      flash: this.flash,
+      shake: [(Math.random() - 0.5) * shakeA, (Math.random() - 0.5) * shakeA],
+      danger: this.danger,
+      terrain: !game.planetDestroyed,
+    };
+  }
+
+  private drawEnemy(e: Enemy, t: number, models: ModelDraw[]): void {
+    const camX = this.rCamX(e);
+    switch (e.kind) {
+      case 'lander': {
+        models.push({
+          mesh: 'lander',
+          x: e.x,
+          y: e.y,
+          ry: t * 1.6 + e.seed,
+          rz: Math.sin(t * 2 + e.seed) * 0.08,
+        });
+        if (e.state === 'drop' && this.trailT > 0.02 && e.y < CEILING_Y + 20) {
+          this.particles.spawn(
+            e.x + (Math.random() - 0.5) * 6,
+            e.y + 5,
+            0,
+            0,
+            20,
+            0,
+            0.5,
+            1,
+            col(PAL.cyanGlow),
+            1,
+            0,
+          );
+        }
+        if ((e.state === 'grab' || e.state === 'lift') && e.target) {
+          // Tractor beam from the saucer down to the human.
+          const top = e.y - 3;
+          const bottom = e.target.y;
+          const flick = 0.75 + 0.25 * Math.sin(t * 30);
+          this.glows.push(
+            camX,
+            (top + bottom) / 2,
+            0,
+            8,
+            Math.max(1, top - bottom),
+            6,
+            0.2,
+            0.9,
+            0.6,
+            0.22 * flick,
+          );
+          this.glows.push(
+            camX,
+            (top + bottom) / 2,
+            0,
+            2.5,
+            Math.max(1, top - bottom),
+            2,
+            0.5,
+            1,
+            0.8,
+            0.2 * flick,
+          );
+        }
+        break;
+      }
+      case 'mutant':
+        models.push({
+          mesh: 'mutant',
+          x: e.x + Math.sin(t * 40 + e.seed) * 0.5,
+          y: e.y,
+          ry: t * 4 + e.seed,
+          rz: Math.sin(t * 9 + e.seed) * 0.25,
+        });
+        break;
+      case 'bomber':
+        models.push({ mesh: 'bomber', x: e.x, y: e.y, ry: t * 1.2 + e.seed, rx: t * 0.8 });
+        break;
+      case 'baiter':
+        models.push({ mesh: 'baiter', x: e.x, y: e.y, ry: Math.sin(t * 2) * 0.3, rz: e.vx * -0.003 });
+        break;
+    }
+    this.shadow(e.x, e.y, e.r * 1.2);
+  }
+
+  /** World x placed next to the camera (the ring wraps). */
+  private rCamX(e: { x: number }): number {
+    return this.camRef + deltaX(this.camRef, e.x);
+  }
+
+  /** Blob shadow on the ground, smaller and fainter the higher the caster. */
+  private shadow(x: number, y: number, r: number): void {
+    const k = Math.max(0, 1 - y / 110);
+    if (k <= 0.05) return;
+    const rr = r * (0.55 + 0.45 * k);
+    this.shadows.push(this.camRef + deltaX(this.camRef, x), 0.12, 0, rr * 2, 1, rr * 1.2, 0, 0, 0, k);
+  }
+}

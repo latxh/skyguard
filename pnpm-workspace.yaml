@@ -1,0 +1,2 @@
+# pnpm 11 settings for this single-package repo (no dependency needs install scripts).
+allowBuilds: {}
