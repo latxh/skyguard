@@ -12,6 +12,12 @@ const GOLD = '#ffd34a';
 const DIM = '#9d8fc9';
 const RED = '#ff5a4e';
 
+/** Set by the app: touch controls on, phone held upright, and the notch insets in HUD pixels. */
+export const hudOptions = { touch: false, portrait: false, safeL: 0, safeR: 0 };
+
+/** Tappable regions drawn this frame (title screen), in HUD pixels. */
+export const hudHits: { id: string; x: number; y: number; w: number; h: number }[] = [];
+
 const DOT: Record<string, string> = {
   lander: '#5fd94e',
   mutant: '#ff5ce8',
@@ -58,6 +64,18 @@ export function drawHud(
   ctx.clearRect(0, 0, W, H);
   ctx.imageSmoothingEnabled = false;
   const t = g.time;
+  hudHits.length = 0;
+  const L = 6 + hudOptions.safeL;
+  const RX = W - 6 - hudOptions.safeR;
+
+  if (hudOptions.portrait) {
+    ctx.fillStyle = 'rgba(7, 3, 26, 0.88)';
+    ctx.fillRect(0, 0, W, H);
+    drawTextCentred(ctx, 'TURN YOUR', W / 2, Math.round(H * 0.42), GOLD);
+    drawTextCentred(ctx, 'PHONE', W / 2, Math.round(H * 0.42) + 11, GOLD);
+    drawTextCentred(ctx, 'SIDEWAYS', W / 2, Math.round(H * 0.42) + 22, GOLD);
+    return;
+  }
 
   if (g.phase === 'title') {
     drawTitle(ctx, g, W, H, t);
@@ -65,15 +83,15 @@ export function drawHud(
   }
 
   // Score + ships + bombs, top left.
-  drawText(ctx, String(g.score).padStart(7, '0'), 6, 5, INK);
-  for (let i = 0; i < Math.min(g.lives, 6); i++) shipIcon(ctx, 6 + i * 9, 15);
-  for (let i = 0; i < Math.min(g.bombs, 8); i++) bombIcon(ctx, 6 + i * 5, 21);
+  drawText(ctx, String(g.score).padStart(7, '0'), L, 5, INK);
+  for (let i = 0; i < Math.min(g.lives, 6); i++) shipIcon(ctx, L + i * 9, 15);
+  for (let i = 0; i < Math.min(g.bombs, 8); i++) bombIcon(ctx, L + i * 5, 21);
 
   // Wave + humans left, top right.
   const waveText = `WAVE ${g.wave}`;
-  drawText(ctx, waveText, W - 6 - textWidth(waveText), 5, INK);
+  drawText(ctx, waveText, RX - textWidth(waveText), 5, INK);
   const diff = RULES[g.difficulty].label;
-  drawText(ctx, diff, W - 6 - textWidth(waveText) - 8 - textWidth(diff), 5, DIM);
+  drawText(ctx, diff, RX - textWidth(waveText) - 8 - textWidth(diff), 5, DIM);
   for (let i = 0; i < g.humans.length; i++) {
     const h = g.humans[i];
     const c =
@@ -84,7 +102,7 @@ export function drawHud(
             ? RED
             : '#ffb08a'
           : '#ffb08a';
-    humanIcon(ctx, W - 6 - (g.humans.length - i) * 5, 15, c);
+    humanIcon(ctx, RX - (g.humans.length - i) * 5, 15, c);
   }
 
   drawScanner(ctx, g, terrain, W);
@@ -101,7 +119,7 @@ export function drawHud(
   }
 
   // Banners.
-  if (g.messageT > 0 && g.message) {
+  if (g.messageT > 0 && g.message && !paused) {
     const y = Math.round(H * 0.36);
     drawTextCentred(ctx, g.message, W / 2, y, g.phase === 'over' ? RED : GOLD, 2);
     if (g.subMessage) drawTextCentred(ctx, g.subMessage, W / 2, y + 20, INK);
@@ -114,11 +132,25 @@ export function drawHud(
       Math.round(H * 0.36) + 34,
       DIM,
     );
-    if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER', W / 2, Math.round(H * 0.62), INK);
+    if (Math.floor(t * 2) % 2) {
+      drawTextCentred(
+        ctx,
+        hudOptions.touch ? 'TAP TO CONTINUE' : 'PRESS ENTER',
+        W / 2,
+        Math.round(H * 0.62),
+        INK,
+      );
+    }
   }
   if (paused) {
     drawTextCentred(ctx, 'PAUSED', W / 2, Math.round(H * 0.45), INK, 2);
-    drawTextCentred(ctx, 'P TO RESUME   M SOUND   C CAMERA', W / 2, Math.round(H * 0.45) + 20, DIM);
+    drawTextCentred(
+      ctx,
+      hudOptions.touch ? 'TAP ANYWHERE TO RESUME' : 'P TO RESUME   M SOUND   C CAMERA',
+      W / 2,
+      Math.round(H * 0.45) + 20,
+      DIM,
+    );
   }
 }
 
@@ -143,8 +175,29 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
       ctx.fillRect(x - 3, y + 23, w + 6, 11);
     }
     drawText(ctx, items[i], x, y + 25, on ? '#1a0f3a' : DIM, 1, on ? null : undefined);
+    hudHits.push({ id: d, x: x - 7, y: y + 18, w: w + 14, h: 21 });
     x += w + gap;
   });
+  if (hudOptions.touch) {
+    // A real button to start, so picking a difficulty never starts the game by accident.
+    const label = 'START';
+    const bw = textWidth(label, 2) + 16;
+    const bx = Math.round(W / 2 - bw / 2);
+    const by = y + 39;
+    const pulse = Math.floor(t * 2) % 2;
+    ctx.fillStyle = pulse ? GOLD : '#e8b52e';
+    ctx.fillRect(bx, by, bw, 20);
+    drawText(ctx, label, bx + 8, by + 3, '#1a0f3a', 2, null);
+    hudHits.push({ id: 'start', x: bx - 6, y: by - 4, w: bw + 12, h: 28 });
+    const touchKeys = [
+      'LEFT THUMB  FLY    FIRE  BOMB  HYPER  ON THE RIGHT',
+      'CAM  CHANGES THE VIEW    II  PAUSES',
+    ];
+    touchKeys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 26 + i * 10, DIM));
+    if (g.hiscore)
+      drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}  ${RULES[g.difficulty].label}`, W / 2, 6, INK);
+    return;
+  }
   drawTextCentred(ctx, '< >  OR 1 2 3  TO CHOOSE', W / 2, y + 38, DIM);
   if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER TO START', W / 2, y + 50, GOLD);
   const keys = [

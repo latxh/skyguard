@@ -38,3 +38,145 @@ body,
     monospace;
   pointer-events: none;
 }
+
+/* ------------------------------------------------------------------ phones */
+
+html,
+body {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+}
+
+.touch[data-hidden='true'] {
+  display: none;
+}
+
+.touch__stick {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 46%;
+  height: 72%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+/* The stick rests bottom left; a touch anywhere in the zone moves it under the thumb. */
+.touch__base {
+  position: absolute;
+  left: calc(var(--safe-l) + 86px);
+  top: calc(100% - var(--safe-b) - 86px);
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border-radius: 50%;
+  border: 3px solid rgba(244, 240, 255, 0.35);
+  background: rgba(10, 4, 30, 0.28);
+  opacity: 0.55;
+}
+
+.touch__base[data-active='true'] {
+  opacity: 1;
+}
+
+.touch__knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: rgba(244, 240, 255, 0.75);
+  box-shadow: 0 3px 0 rgba(10, 4, 30, 0.6);
+}
+
+.touch__btn,
+.touch__sys {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+.touch__btn {
+  border-radius: 50%;
+  box-shadow:
+    inset 0 -5px 0 rgba(0, 0, 0, 0.25),
+    0 4px 0 rgba(10, 4, 30, 0.6);
+  opacity: 0.82;
+}
+
+.touch__btn[data-down='true'] {
+  transform: translateY(3px);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
+  opacity: 1;
+}
+
+.touch__btn--fire {
+  right: calc(var(--safe-r) + 26px);
+  bottom: calc(var(--safe-b) + 26px);
+  width: 104px;
+  height: 104px;
+  background: #ffd34a;
+}
+
+.touch__btn--bomb {
+  right: calc(var(--safe-r) + 142px);
+  bottom: calc(var(--safe-b) + 22px);
+  width: 68px;
+  height: 68px;
+  background: #ff7a5c;
+}
+
+.touch__btn--hyper {
+  right: calc(var(--safe-r) + 40px);
+  bottom: calc(var(--safe-b) + 142px);
+  width: 64px;
+  height: 64px;
+  background: #7cfff0;
+}
+
+.touch__bar {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--hud-px, 1.3px) * 38);
+  right: calc(var(--safe-r) + 10px);
+  display: flex;
+  gap: 8px;
+}
+
+.touch__sys {
+  position: static;
+  width: 48px;
+  height: 34px;
+  border-radius: 6px;
+  background: rgba(10, 4, 30, 0.6);
+  border: 2px solid rgba(157, 143, 201, 0.6);
+}
+
+.touch__sys[data-down='true'] {
+  background: rgba(60, 40, 110, 0.8);
+}
+
+.touch__sys[data-off='true'] {
+  opacity: 0.45;
+}

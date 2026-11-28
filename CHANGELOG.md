@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 — 2026-11-28
+
+Phones and tablets.
+
+- On-screen controls: a floating thumb stick on the left half (it moves under your thumb), big FIRE
+  (hold to keep firing), BOMB and HYPER buttons on the right, and pause / camera / sound buttons at the
+  top, all labelled in the game's pixel font. Multi-touch, so you can steer and fire at once.
+- Title screen by touch: tap a difficulty, then START (a real button, so picking a difficulty never
+  starts the game by accident). Tap to resume from pause and to continue after game over.
+- Holding the phone upright pauses the game and asks you to turn it sideways.
+- The page no longer scrolls, zooms, selects text or opens the long-press menu; HUD and buttons keep
+  clear of the notch; sound starts on the first tap (including iOS, and through the ringer switch).
+- Android goes fullscreen in landscape when you start; "Add to Home Screen" gives a fullscreen,
+  landscape app with a pixel icon.
+
 ## 0.3.1 — 2026-11-28
 
 - Enemy explosions sound like explosions: a crack, a closing noise body, a low rumble, a sub thump

@@ -5,8 +5,9 @@ import { Game } from '../game/Game';
 import { Terrain } from '../game/terrain';
 import { Renderer } from '../render/Renderer';
 import { CAMERA_MODES, CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode } from '../render/view';
-import { drawHud } from './hud';
+import { drawHud, hudHits, hudOptions } from './hud';
 import { Keys } from './keys';
+import { isTouchDevice, TouchControls } from './touch';
 
 const HISCORE_KEY = 'skyguard.hiscore.v1';
 const DIFFICULTY_KEY = 'skyguard.difficulty.v1';
@@ -42,6 +43,68 @@ export function App() {
     sfx.muted = localStorage.getItem('skyguard.muted') === '1';
     const keys = new Keys();
     keys.onAny = () => sfx.unlock();
+
+    // Phones: on-screen controls, audio unlocked by the first tap, and the HUD's touch wording.
+    const stage = canvas.parentElement!;
+    let touch: TouchControls | null = null;
+    const toggleSound = () => {
+      sfx.muted = !sfx.muted;
+      localStorage.setItem('skyguard.muted', sfx.muted ? '1' : '0');
+      return !sfx.muted;
+    };
+    const enableTouch = () => {
+      if (touch) return;
+      touch = new TouchControls(stage, keys, toggleSound);
+      touch.syncSound(!sfx.muted);
+      hudOptions.touch = true;
+    };
+    if (isTouchDevice()) enableTouch();
+    const unlock = () => sfx.unlock();
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('pointerup', unlock);
+    window.addEventListener('touchend', unlock);
+    const onTouchStart = () => enableTouch();
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    const noMenu = (e: Event) => e.preventDefault();
+    window.addEventListener('contextmenu', noMenu);
+    /** Taps on the canvas: menus, title picker, resume. */
+    const onStageTap = (e: PointerEvent) => {
+      if (!hudOptions.touch || (e.target !== stage.querySelector('.stage__gl') && e.target !== stage)) return;
+      if (hudOptions.portrait) return;
+      const rect = hud.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * hud.width;
+      const y = ((e.clientY - rect.top) / rect.height) * hud.height;
+      if (paused) {
+        paused = false;
+        return;
+      }
+      if (game.phase === 'title') {
+        for (const h of hudHits) {
+          if (x < h.x || y < h.y || x > h.x + h.w || y > h.y + h.h) continue;
+          if (h.id === 'start') {
+            goFullscreen();
+            keys.press('start');
+          } else if (isDifficulty(h.id)) game.setDifficulty(h.id);
+        }
+      } else if (game.phase === 'over') keys.press('start');
+    };
+    stage.addEventListener('pointerdown', onStageTap);
+    /** Android: go fullscreen and hold landscape once a game starts (iOS ignores both). */
+    const goFullscreen = () => {
+      const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+      if (document.fullscreenElement) return;
+      const p = el.requestFullscreen?.({ navigationUI: 'hide' }) ?? el.webkitRequestFullscreen?.();
+      Promise.resolve(p)
+        .then(() =>
+          (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.(
+            'landscape',
+          ),
+        )
+        .catch(() => {});
+    };
+    // iOS: play through the ringer switch like a game, not like a notification sound.
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if (nav.audioSession) nav.audioSession.type = 'playback';
     const hctx = hud.getContext('2d')!;
     let paused = false;
     const saved = localStorage.getItem(CAMERA_KEY) as CameraMode;
@@ -67,6 +130,18 @@ export function App() {
       hud.style.height = `${h}px`;
       hud.style.left = `${Math.floor((window.innerWidth * dpr - renderer.lw * renderer.scale) / 2) / dpr}px`;
       hud.style.top = `${Math.floor((window.innerHeight * dpr - renderer.lh * renderer.scale) / 2) / dpr}px`;
+      // One HUD pixel in CSS px, and the notch insets in HUD pixels.
+      const hudPx = renderer.scale / dpr;
+      stage.style.setProperty('--hud-px', `${hudPx}px`);
+      const probe = document.createElement('div');
+      probe.style.cssText =
+        'position:fixed;visibility:hidden;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)';
+      document.body.appendChild(probe);
+      const cs = getComputedStyle(probe);
+      hudOptions.safeL = Math.ceil(parseFloat(cs.paddingLeft) / hudPx);
+      hudOptions.safeR = Math.ceil(parseFloat(cs.paddingRight) / hudPx);
+      probe.remove();
+      hudOptions.portrait = hudOptions.touch && window.innerHeight > window.innerWidth;
       syncView();
     };
     resize();
@@ -74,7 +149,9 @@ export function App() {
 
     // `?debug` exposes the game for poking at from the console.
     if (new URLSearchParams(location.search).has('debug')) {
-      Object.assign(window, { skyguard: { game, view, renderer, terrain, debug, renderSfx: renderOffline } });
+      Object.assign(window, {
+        skyguard: { game, view, renderer, terrain, debug, renderSfx: renderOffline, hudHits },
+      });
     }
 
     let raf = 0;
@@ -96,7 +173,12 @@ export function App() {
         localStorage.setItem(CAMERA_KEY, view.mode);
         syncView();
       }
-      const running = !paused && !debug.freeze;
+      touch?.setVisible(
+        !paused &&
+          !hudOptions.portrait &&
+          (game.phase === 'play' || game.phase === 'waveEnd' || game.phase === 'dead'),
+      );
+      const running = !paused && !debug.freeze && !hudOptions.portrait;
       if (running) {
         game.update(dt, keys.read());
         const events = game.takeEvents();
@@ -126,6 +208,13 @@ export function App() {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('pointerup', unlock);
+      window.removeEventListener('touchend', unlock);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('contextmenu', noMenu);
+      stage.removeEventListener('pointerdown', onStageTap);
+      touch?.dispose();
       keys.dispose();
     };
   }, []);

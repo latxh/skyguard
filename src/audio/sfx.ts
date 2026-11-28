@@ -332,7 +332,15 @@ export class Sfx {
       reverb.connect(wet).connect(comp);
       fx.reverb = reverb;
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    const state = this.ctx.state as AudioContextState | 'interrupted';
+    if (state === 'suspended' || state === 'interrupted') {
+      void this.ctx.resume();
+      // Older iOS only really wakes up once something plays inside the gesture.
+      const blip = this.ctx.createBufferSource();
+      blip.buffer = this.ctx.createBuffer(1, 1, 22050);
+      blip.connect(this.ctx.destination);
+      blip.start();
+    }
   }
 
   play(name: SfxName): void {
