@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.0 — 2026-11-28
+
+Planets and bosses.
+
+- Every five waves the ship jumps to a new planet, each with its own landscape, scenery, sky, light
+  and sea: Verdant Vale (the original), Scorched Dunes (dunes, mesas, cacti, a huge low sun), Frozen
+  Reach (snowy peaks, pines, ice spikes, aurora), Magma Forge (basalt, obsidian spires, lava pools and
+  a lava sea, embers) and The Hive (purple moss, glowing mushrooms, alien spires, a nebula). Arriving
+  on a new planet brings a fresh set of ten humans. After The Hive the tour starts over, tougher.
+- The fifth wave on every planet is a boss fight, with a warning siren, a health bar and a big
+  explosion at the end:
+  - **The Mothership** — a giant saucer battleship you have to keep shooting. Its five turrets fire
+    at once, it sprays fans of shots from its belly, launches landers, and below half health adds a
+    spinning four-way spray. Now and then it crosses over the top of you.
+  - **The Dune Worm** — tunnels under the sand (watch for the plume) and bursts out in an arc across
+    your ship, throwing a ring of sand at the top. The head takes triple damage.
+  - **The Prism** — an ice crystal shielded by six orbiting shards. Break the shards and the core turns
+    brittle (they grow back after a while). Fires rings of ice, a freeze ray across the whole sky (a
+    flickering warning line first) and blinks to the other side of you.
+  - **The Forge Walker** — a giant mech that drops out of the sky. Only its glowing furnace band hurts
+    it; the armour plates and legs just spark. Lobs fireballs, uses a flamethrower, stomps shockwaves
+    along the ground and, when hurt, rains lava.
+  - **The Hive Mind** — a floating brain with an eye: shots glance off until the eye opens. Spore
+    spirals, slow rings with fast shots through them, births mutants, and lashes its tentacles.
+- Smart bombs still work on bosses (a chunk of damage, and they break shards). Easy bosses have less
+  health and fire less; hard ones more.
+- The title screen tours all five planets; the HUD shows the planet's name.
+
 ## 0.4.0 — 2026-11-28
 
 Phones and tablets.

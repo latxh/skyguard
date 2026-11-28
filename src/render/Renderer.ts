@@ -18,6 +18,7 @@ import {
   SKY_FS,
 } from './shaders';
 import { CHUNK_W, CHUNKS } from './terrainMesh';
+import { THEMES, type Theme } from './themes';
 import { FLOATS_PER_VERTEX, type MeshData, VoxelGrid, voxelMesh, hex } from './voxel';
 
 export interface ModelDraw {
@@ -79,7 +80,6 @@ const SUN = (() => {
   const l = Math.hypot(v[0], v[1], v[2]);
   return v.map((c) => c / l);
 })();
-const FOG = hex('#6a4294').rgb;
 
 interface GpuMesh {
   vao: WebGLVertexArrayObject;
@@ -95,6 +95,9 @@ export class Renderer {
   private meshes = new Map<string, GpuMesh>();
   private chunks: GpuMesh[] = [];
   private sea: GpuMesh | null = null;
+  /** Uploaded terrain per planet (built on first visit, kept after). */
+  private terrainSets = new Map<number, { chunks: GpuMesh[]; sea: GpuMesh }>();
+  theme: Theme = THEMES[0];
   private mesh: Program;
   private box: Program;
   private glow: Program;
@@ -192,9 +195,26 @@ export class Renderer {
     this.meshes.set(name, { vao: this.meshVao(m), count: m.indices.length });
   }
 
-  setTerrain(chunks: MeshData[], sea: MeshData): void {
-    this.chunks = chunks.map((m) => ({ vao: this.meshVao(m), count: m.indices.length }));
-    this.sea = { vao: this.meshVao(sea), count: sea.indices.length };
+  /** Upload a planet's terrain (once) under an id. */
+  addTerrain(id: number, chunks: MeshData[], sea: MeshData): void {
+    this.terrainSets.set(id, {
+      chunks: chunks.map((m) => ({ vao: this.meshVao(m), count: m.indices.length })),
+      sea: { vao: this.meshVao(sea), count: sea.indices.length },
+    });
+  }
+
+  hasTerrain(id: number): boolean {
+    return this.terrainSets.has(id);
+  }
+
+  /** Switch to a planet: its terrain, sky, light and fog. */
+  useTheme(id: number): void {
+    const set = this.terrainSets.get(id);
+    if (set) {
+      this.chunks = set.chunks;
+      this.sea = set.sea;
+    }
+    this.theme = THEMES[id];
   }
 
   /** Match the canvas to the window and size the low-res targets. */
@@ -268,7 +288,12 @@ export class Renderer {
   }
 
   private litUniforms(p: Program, f: Frame): void {
+    const FOG = this.theme.fog;
+    const L = this.theme.light;
     p.m4('uVP', this.vp)
+      .f('uAmbHemi', L.hemi[0], L.hemi[1], L.hemi[2])
+      .f('uAmbBase', L.base[0], L.base[1], L.base[2])
+      .f('uSunCol', L.sun[0], L.sun[1], L.sun[2])
       .f('uCamX', this.curveX)
       .f('uCurve', this.curve)
       .f('uSun', SUN[0], SUN[1], SUN[2])
@@ -361,6 +386,16 @@ export class Renderer {
       .f('uScroll', f.cam.skyScroll)
       .f('uTime', f.time)
       .f('uDanger', f.danger);
+    const S = this.theme.sky;
+    this.sky
+      .f('uTop', ...S.top)
+      .f('uMid', ...S.mid)
+      .f('uLow', ...S.low)
+      .f('uPlanetA', ...S.planetA)
+      .f('uPlanetB', ...S.planetB)
+      .f('uRing', ...(S.ring ?? [0, 0, 0]), S.ring ? 1 : 0)
+      .f('uMoon', ...S.moon)
+      .i('uFx', S.fx);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

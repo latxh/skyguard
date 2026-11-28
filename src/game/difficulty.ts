@@ -38,6 +38,8 @@ export interface DifficultyRules {
   hitbox: number;
   /** Seconds of invulnerability after respawning. */
   invuln: number;
+  /** Boss hit points ×. */
+  bossHp: number;
 }
 
 export const RULES: Record<Difficulty, DifficultyRules> = {
@@ -60,6 +62,7 @@ export const RULES: Record<Difficulty, DifficultyRules> = {
     catch: 15,
     hitbox: 0.75,
     invuln: 3.5,
+    bossHp: 0.6,
   },
   medium: {
     label: 'MEDIUM',
@@ -80,6 +83,7 @@ export const RULES: Record<Difficulty, DifficultyRules> = {
     catch: 10,
     hitbox: 1,
     invuln: 2.5,
+    bossHp: 1,
   },
   hard: {
     label: 'HARD',
@@ -100,6 +104,7 @@ export const RULES: Record<Difficulty, DifficultyRules> = {
     catch: 9,
     hitbox: 1.1,
     invuln: 2,
+    bossHp: 1.3,
   },
 };
 

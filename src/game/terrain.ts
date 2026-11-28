@@ -14,8 +14,28 @@ export const NZ = (Z_FRONT - Z_BACK) / TV;
 /** Rows nearer than this are the flat play lane. */
 const LANE_BACK = -15;
 
+/** How a planet's landscape is shaped. */
+export interface TerrainStyle {
+  /** Peak height of the back mountains (voxels) and how sharp the ridges are. */
+  mountains: number;
+  ridgePow: number;
+  /** Foothill height right behind the lane. */
+  hills: number;
+  /** Rolling sand dunes instead of lumpy foothills. */
+  dunes?: boolean;
+  /** Flat-topped mesas: heights snap to steps this tall (0 = off). */
+  terrace?: number;
+  /** Chance per column of a tall thin spire. */
+  spires?: number;
+  /** Low basins in the foothills that sit at ground level (lava pools). */
+  basins?: number;
+}
+
+export const DEFAULT_STYLE: TerrainStyle = { mountains: 40, ridgePow: 1.35, hills: 4 };
+
 export interface Decor {
-  kind: 'tree' | 'crystal' | 'rock';
+  /** a / b: the planet's two kinds of scenery behind the lane; c: things on the foreground strip. */
+  kind: 'a' | 'b' | 'c';
   /** Column + row indices. */
   i: number;
   k: number;
@@ -29,7 +49,10 @@ export class Terrain {
   readonly skyline: Float32Array;
   readonly decor: Decor[] = [];
 
-  constructor(readonly seed = 7) {
+  constructor(
+    readonly seed = 7,
+    readonly style: TerrainStyle = DEFAULT_STYLE,
+  ) {
     this.h = new Int16Array(NX * NZ);
     this.skyline = new Float32Array(NX);
     for (let k = 0; k < NZ; k++) {
@@ -62,15 +85,34 @@ export class Terrain {
       // Flat lane, a few pebbles in the foreground strip.
       return z > 14 && hash(i, k, s, 3) < 0.035 ? 1 : 0;
     }
+    const st = this.style;
     const d = clamp((LANE_BACK - z) / 170, 0, 1);
     const big = periodicNoise(i / 50, k / 9, NX / 50, s);
     const mid = periodicNoise(i / 20, k / 5, NX / 20, s + 1);
     const fine = periodicNoise(i / 8, k / 3, NX / 8, s + 2);
     const ridge = big * 0.6 + mid * 0.3 + fine * 0.1;
     // Foothills right behind the lane, mountains further back.
-    const hills = 1.5 + 4 * mid * Math.min(1, d * 8);
-    const mountains = Math.pow(d, 0.85) * 40 * Math.pow(ridge, 1.35);
-    return Math.max(0, Math.floor(hills * Math.min(1, d * 6) + mountains + fine * 1.5 * d));
+    let hills = 1.5 + st.hills * mid * Math.min(1, d * 8);
+    if (st.dunes) {
+      // Long wind-blown ridges.
+      const w = Math.sin((i / NX) * Math.PI * 2 * 24 + k * 0.35 + mid * 5);
+      hills = 1 + st.hills * (0.5 + 0.5 * w) * (0.6 + 0.6 * mid) * Math.min(1, d * 8);
+    }
+    const mountains = Math.pow(d, 0.85) * st.mountains * Math.pow(ridge, st.ridgePow);
+    let h = hills * Math.min(1, d * 6) + mountains + (st.dunes ? 0 : fine * 1.5 * d);
+    if (st.terrace) {
+      const step = st.terrace;
+      if (h > step) h = Math.floor(h / step) * step + (h % step > step * 0.85 ? step : 0);
+    }
+    if (st.basins && d < 0.45 && d > 0.04 && big < st.basins) return 0;
+    if (st.spires && d > 0.08 && hash(i, k, s, 21) < st.spires) h += 8 + hash(i, k, s, 22) * 18 * (0.4 + d);
+    return Math.max(0, Math.floor(h));
+  }
+
+  /** Lava (or other glowing) basin: a ground-level cell behind the lane. */
+  isBasin(i: number, k: number): boolean {
+    const z = Z_BACK + (k + 0.5) * TV;
+    return !!this.style.basins && z < LANE_BACK && this.at(i, k) === 0;
   }
 
   private placeDecor(): void {
@@ -80,10 +122,11 @@ export class Terrain {
         const z = Z_BACK + (k + 0.5) * TV;
         const r = hash(i, k, s, 11);
         if (z < LANE_BACK && z > -45) {
-          if (r < 0.025) this.decor.push({ kind: 'tree', i, k, seed: hash(i, k, 5) * 1000 });
-          else if (r < 0.03) this.decor.push({ kind: 'crystal', i, k, seed: hash(i, k, 6) * 1000 });
+          if (this.isBasin(i, k)) continue;
+          if (r < 0.025) this.decor.push({ kind: 'a', i, k, seed: hash(i, k, 5) * 1000 });
+          else if (r < 0.03) this.decor.push({ kind: 'b', i, k, seed: hash(i, k, 6) * 1000 });
         } else if (z > 14 && z < 30 && r < 0.006) {
-          this.decor.push({ kind: 'crystal', i, k, seed: hash(i, k, 7) * 1000 });
+          this.decor.push({ kind: 'c', i, k, seed: hash(i, k, 7) * 1000 });
         }
       }
     }

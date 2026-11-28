@@ -7,6 +7,10 @@ lifts someone and they fall — catch them with your ship and fly low to set the
 makes it to the top with a human, it turns into a mutant. Lose every human and the planet goes with
 them.
 
+Every five waves you jump to a new planet — Verdant Vale, Scorched Dunes, Frozen Reach, Magma Forge
+and The Hive — and the fifth wave on each is a boss: the Mothership, the Dune Worm, the Prism, the
+Forge Walker and the Hive Mind. Then the tour starts again, harder.
+
 ## Play
 
 ```sh
@@ -33,7 +37,8 @@ choice is remembered.
 ## How it's built
 
 - TypeScript + React 19 (just the shell) + Vite 8 + Vitest, no runtime deps beyond React.
-- `src/game/` — pure simulation (Game.ts rules, world.ts ring-wrap maths, terrain.ts heightfield), unit tested.
+- `src/game/` — pure simulation (Game.ts rules, world.ts ring-wrap maths, terrain.ts heightfield styles,
+  sections.ts planets, bosses.ts boss parts / movement / attack rotations), unit tested.
 - `src/render/` — own WebGL2 renderer. Every model is a voxel grid built in code (`models.ts`), meshed with
   per-vertex AO (`voxel.ts`); the terrain is a wrapping voxel heightfield in 16-column chunks
   (`terrainMesh.ts`). The scene renders into a ~270 px tall target, then a post pass adds 1-px outlines at
@@ -41,7 +46,10 @@ choice is remembered.
   The world bends away at the screen edges (planet curvature in the vertex shader). The cameras (`view.ts`
   `camera()`) blend eye/target/FOV/curvature between side, chase and cockpit poses; a sea beyond the
   front cliff draws only from the lane-level views.
+- `src/render/themes.ts` — each planet's ground colours, scenery (`worldModels.ts`), sky shader effect,
+  light, fog and sea; terrain is built the first time a planet is shown. Boss meshes: `bossModels.ts`.
 - `src/ui/hud.ts` — HUD + Defender-style scanner on a low-res 2D canvas with a built-in 5×7 bitmap font.
 - `src/audio/sfx.ts` — synthesized WebAudio sound effects.
 
-`?debug` exposes `window.skyguard` (`game`, `view`, `renderer`, `debug.freeze`).
+`?debug` exposes `window.skyguard` (`game`, `view`, `renderer`, `debug.freeze`); `skyguard.game.warp(10)`
+jumps straight to a wave (10 = the Dune Worm).

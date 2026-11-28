@@ -8,6 +8,9 @@ uniform vec3 uFogCol;
 uniform float uFogStart;
 uniform float uFogDensity;
 uniform vec4 uTint;
+uniform vec3 uAmbHemi;
+uniform vec3 uAmbBase;
+uniform vec3 uSunCol;
 in vec3 vN;
 in vec4 vC;
 in vec3 vW;
@@ -16,7 +19,7 @@ vec3 shade() {
   vec3 n = normalize(vN);
   float dif = max(dot(n, uSun), 0.0);
   float hemi = 0.5 + 0.5 * n.y;
-  vec3 light = vec3(0.22, 0.2, 0.42) * hemi + vec3(0.16, 0.12, 0.2) + vec3(1.0, 0.86, 0.74) * dif * 0.9;
+  vec3 light = uAmbHemi * hemi + uAmbBase + uSunCol * dif * 0.9;
   vec3 col = mix(vC.rgb * light, vC.rgb * 1.1, vC.a);
   col *= uTint.rgb;
   col = mix(col, vec3(1.0), uTint.a);
@@ -135,7 +138,10 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-/** Dusk sky: gradient, pixel stars, a ringed gas giant and a moon, with parallax. */
+/**
+ * The planet's sky: gradient, pixel stars, a gas giant (ringed or not) and a moon with parallax, plus
+ * one effect per planet — a desert sun, aurora curtains, rising embers or a nebula.
+ */
 export const SKY_FS = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 vUV;
@@ -144,56 +150,112 @@ uniform float uHorizon;
 uniform float uScroll;
 uniform float uTime;
 uniform float uDanger;
+uniform vec3 uTop;
+uniform vec3 uMid;
+uniform vec3 uLow;
+uniform vec3 uPlanetA;
+uniform vec3 uPlanetB;
+uniform vec4 uRing;
+uniform vec3 uMoon;
+uniform int uFx;
 out vec4 outColor;
 float h21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
 }
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+}
 void main() {
   vec2 px = floor(vUV * uRes);
   float y = vUV.y;
   float t = clamp((y - uHorizon) / (1.0 - uHorizon), 0.0, 1.0);
-  vec3 top = vec3(0.035, 0.02, 0.11);
-  vec3 mid = vec3(0.16, 0.07, 0.3);
-  vec3 low = vec3(0.62, 0.25, 0.52);
-  vec3 col = mix(low, mid, smoothstep(0.0, 0.35, t));
-  col = mix(col, top, smoothstep(0.3, 1.0, t));
+  vec3 col = mix(uLow, uMid, smoothstep(0.0, 0.35, t));
+  col = mix(col, uTop, smoothstep(0.3, 1.0, t));
+  float asp = uRes.x / uRes.y;
+  vec2 q = vec2(vUV.x * asp, vUV.y);
+  // Pixel-snapped coordinates for the effects so they stay chunky.
+  vec2 pq = floor(q * uRes.y * 0.5) / (uRes.y * 0.5);
+  float scrollU = uScroll * 0.00005;
+
+  if (uFx == 4) {
+    // Nebula: two layers of slow cloud in teal and violet.
+    vec2 np = pq * vec2(3.0, 4.0) + vec2(scrollU * 6.0, 0.0);
+    float n = vnoise(np) * 0.6 + vnoise(np * 2.3 + 7.0) * 0.4;
+    float n2 = vnoise(np * 1.7 - vec2(uTime * 0.02, 3.0));
+    float band = smoothstep(0.45, 0.85, n) * smoothstep(0.1, 0.6, t);
+    col += vec3(0.35, 0.1, 0.5) * floor(band * 4.0) / 4.0 * 0.7;
+    col += vec3(0.05, 0.45, 0.4) * floor(smoothstep(0.6, 0.9, n2) * smoothstep(0.2, 0.7, t) * 3.0) / 3.0 * 0.5;
+  }
+  if (uFx == 2) {
+    // Aurora: wavy green/teal curtains high in the sky.
+    float x = pq.x * 2.0 + scrollU * 4.0;
+    float wave = sin(x * 3.0 + uTime * 0.4) * 0.05 + sin(x * 7.3 - uTime * 0.7) * 0.025;
+    float yy = t - 0.55 - wave;
+    float curtain = smoothstep(0.0, 0.03, yy + 0.18) * (1.0 - smoothstep(0.0, 0.22, yy));
+    float rays = 0.55 + 0.45 * sin(x * 40.0 + uTime * 1.2 + sin(x * 9.0) * 2.0);
+    float a = curtain * rays;
+    a = floor(a * 4.0) / 4.0;
+    col += mix(vec3(0.1, 0.9, 0.55), vec3(0.4, 0.3, 0.9), smoothstep(-0.1, 0.2, yy)) * a * 0.55;
+  }
+
   col = mix(col, vec3(0.5, 0.06, 0.08) * (0.6 + 0.4 * (1.0 - t)), uDanger);
   // Stars (single low-res pixels), drifting slowly with the camera.
   vec2 sp = px + vec2(floor(uScroll * 0.08), 0.0);
   float s = h21(sp);
   float tw = 0.6 + 0.4 * sin(uTime * 3.0 + s * 60.0);
-  if (s > 0.994 && t > 0.15) col += vec3(0.9, 0.85, 1.0) * tw * smoothstep(0.15, 0.5, t);
-  // Gas giant with bands and a ring.
-  float asp = uRes.x / uRes.y;
-  vec2 q = vec2(vUV.x * asp, vUV.y);
-  vec2 pc = vec2(fract(0.72 - uScroll * 0.00004) * (asp + 0.6) - 0.3, uHorizon + 0.28);
+  float starLine = uFx == 4 ? 0.988 : uFx == 1 ? 0.997 : 0.994;
+  if (s > starLine && t > 0.15) col += vec3(0.9, 0.85, 1.0) * tw * smoothstep(0.15, 0.5, t);
+
+  if (uFx == 1) {
+    // A huge low desert sun with a hazy glow and heat bands.
+    vec2 sc = vec2(fract(0.4 - uScroll * 0.00003) * (asp + 0.8) - 0.4, uHorizon + 0.12);
+    float sd = length(pq - sc);
+    col += vec3(1.0, 0.55, 0.2) * floor(smoothstep(0.5, 0.0, sd) * 5.0) / 5.0 * 0.35;
+    if (sd < 0.11) {
+      float bands = step(0.5, fract((pq.y - sc.y) * 40.0 + uTime * 0.3)) * step(pq.y, sc.y - 0.02);
+      col = mix(vec3(1.0, 0.92, 0.6), vec3(1.0, 0.6, 0.3), smoothstep(0.0, 0.11, sd));
+      col = mix(col, uLow, bands * 0.6);
+    }
+  }
+
+  // Gas giant with bands, and a ring if this planet's sky has one.
+  vec2 pc = vec2(fract(0.72 - uScroll * 0.00004) * (asp + 0.6) - 0.3, uHorizon + (uFx == 1 ? 0.45 : 0.28));
   vec2 d = q - pc;
-  float r = 0.13;
+  float r = uFx == 3 ? 0.2 : uFx == 1 ? 0.06 : 0.13;
   float dist = length(d);
-  // Ring (behind/in front split by d.y).
   vec2 rd = vec2(d.x, d.y * 4.2 + d.x * 0.9);
   float rl = length(rd);
-  float ring = (rl > r * 1.55 && rl < r * 1.8 ? 0.75 : 0.0) + (rl > r * 1.88 && rl < r * 1.98 ? 0.45 : 0.0);
-  vec3 ringCol = vec3(0.95, 0.72, 0.62);
-  col = mix(col, ringCol, ring);
+  float ring = uRing.a * ((rl > r * 1.55 && rl < r * 1.8 ? 0.75 : 0.0) + (rl > r * 1.88 && rl < r * 1.98 ? 0.45 : 0.0));
+  col = mix(col, uRing.rgb, ring);
   if (dist < r) {
     float band = sin((d.y / r + d.x * 0.3) * 9.0) * 0.5 + 0.5;
     band = floor(band * 3.0) / 3.0;
-    vec3 pcol = mix(vec3(0.95, 0.55, 0.42), vec3(0.75, 0.32, 0.45), band);
+    vec3 pcol = mix(uPlanetA, uPlanetB, band);
     float lit = clamp(0.35 + dot(normalize(vec3(d / r, sqrt(max(0.0, 1.0 - dot(d / r, d / r))))), normalize(vec3(-0.6, 0.5, 0.6))), 0.15, 1.0);
     lit = floor(lit * 4.0) / 4.0;
     col = pcol * lit;
-    // The near half of the ring crosses in front of the planet.
-    if (d.y * 4.2 + d.x * 0.9 < 0.0) col = mix(col, ringCol * 0.9, ring);
+    if (uFx == 3) col += vec3(1.0, 0.35, 0.1) * step(0.92, fract(band * 7.0 + d.x * 3.0)) * 0.5;
+    if (d.y * 4.2 + d.x * 0.9 < 0.0) col = mix(col, uRing.rgb * 0.9, ring);
   }
   // Small moon.
   vec2 mc = vec2(fract(0.25 - uScroll * 0.00007) * (asp + 0.4) - 0.2, uHorizon + 0.52);
   float md = length(q - mc);
   if (md < 0.035) {
     float c = h21(floor((q - mc) * uRes.y * 0.5));
-    col = vec3(0.86, 0.84, 0.95) * (c > 0.8 ? 0.8 : 1.0);
+    col = uMoon * (c > 0.8 ? 0.8 : 1.0);
+  }
+  if (uFx == 3) {
+    // Embers drifting up from the lava, and a hot glow along the horizon.
+    col += vec3(0.6, 0.15, 0.02) * (1.0 - smoothstep(0.0, 0.25, t)) * 0.6;
+    vec2 ep = vec2(px.x + floor(uScroll * 0.05), px.y - floor(uTime * 14.0));
+    float e = h21(floor(ep / vec2(1.0, 1.0)));
+    float ex = h21(floor(ep / 3.0) + 11.0);
+    if (e > 0.996 && ex > 0.3) col = mix(col, vec3(1.0, 0.6 + 0.3 * ex, 0.2), 0.9 * (1.0 - t * 0.7));
   }
   outColor = vec4(col, 0.0);
 }`;

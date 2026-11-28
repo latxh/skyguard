@@ -4,6 +4,24 @@
  */
 import { CEILING_Y, DROP_OFF_Y, GROUND_Y, SHIP_MIN_Y, WORLD_W, clamp, deltaX, ease, wrapX } from './world';
 import { RULES, type Difficulty, type DifficultyRules } from './difficulty';
+import {
+  BOSS_DIE_T,
+  BOSS_SCORE,
+  damageBoss,
+  hittableParts,
+  spawnBoss,
+  updateBoss,
+  type Boss,
+} from './bosses';
+import {
+  isBossWave,
+  isFirstWaveOfSection,
+  loopOf,
+  sectionIndex,
+  sectionOf,
+  sectorNumber,
+  type BossKind,
+} from './sections';
 
 export type Phase = 'title' | 'play' | 'waveEnd' | 'dead' | 'over';
 
@@ -52,12 +70,36 @@ export type SfxName =
   | 'extra'
   | 'planet'
   | 'enemyShot'
-  | 'mine';
+  | 'mine'
+  | 'alarm'
+  | 'bossHit'
+  | 'clank'
+  | 'bossDie'
+  | 'bossShot'
+  | 'beamCharge'
+  | 'beam'
+  | 'stomp'
+  | 'flame'
+  | 'roar'
+  | 'sector';
 
 export type EnemyKind = 'lander' | 'mutant' | 'bomber' | 'baiter';
 
 export type GameEvent =
-  | { type: 'explode'; x: number; y: number; kind: EnemyKind | 'ship' | 'human'; big?: boolean }
+  | {
+      type: 'explode';
+      x: number;
+      y: number;
+      kind: EnemyKind | 'ship' | 'human' | 'boss';
+      big?: boolean;
+      boss?: BossKind;
+    }
+  /** A laser hit a boss: sparks (armour: a glancing ping). */
+  | { type: 'spark'; x: number; y: number; armour: boolean }
+  /** Something hit the ground hard (mortars, the worm breaking the surface). */
+  | { type: 'splash'; x: number; y: number; style: BulletStyle; big?: boolean }
+  /** Jumped to a new planet. */
+  | { type: 'section'; index: number }
   | { type: 'sfx'; name: SfxName }
   | { type: 'popup'; x: number; y: number; text: string }
   | { type: 'flash'; r: number; g: number; b: number; a: number }
@@ -131,12 +173,34 @@ export interface Enemy {
   dead: boolean;
 }
 
+export type BulletStyle = 'orb' | 'sand' | 'ice' | 'fire' | 'spore' | 'mortar' | 'wave';
+
 export interface Bullet {
   x: number;
   y: number;
   vx: number;
   vy: number;
   t: number;
+  /** Hit radius. */
+  r: number;
+  /** Gravity (lobbed shots arc down). */
+  g: number;
+  /** Seconds before it fizzles. */
+  life: number;
+  style: BulletStyle;
+}
+
+/** A boss's beam across the sky: a warning line for `warn` seconds, then deadly for `on`. */
+export interface Beam {
+  x: number;
+  y: number;
+  /** Half its length and half its thickness. */
+  half: number;
+  hh: number;
+  warn: number;
+  on: number;
+  t: number;
+  style: 'ice';
 }
 
 export interface Mine {
@@ -190,6 +254,9 @@ export class Game {
   enemies: Enemy[] = [];
   bullets: Bullet[] = [];
   mines: Mine[] = [];
+  beams: Beam[] = [];
+  /** The boss of this planet, during its fight. */
+  boss: Boss | null = null;
   events: GameEvent[] = [];
   /** Centre-screen banner. */
   message = '';
@@ -225,6 +292,16 @@ export class Game {
     };
   }
 
+  /** A random number from the game's generator (bosses use it too). */
+  random(): number {
+    return this.rand();
+  }
+
+  /** Which planet we're on (0-based). */
+  get section(): number {
+    return sectionIndex(Math.max(1, this.wave));
+  }
+
   /** The current difficulty's knobs. */
   get D(): DifficultyRules {
     return RULES[this.difficulty];
@@ -255,6 +332,9 @@ export class Game {
     this.bullets = [];
     this.mines = [];
     this.lasers = [];
+    this.beams = [];
+    this.boss = null;
+    this.wave = 0;
     this.planetDestroyed = false;
     this.spawnHumans();
     for (let i = 0; i < 6; i++) this.addEnemy('lander', this.rand() * WORLD_W, 70 + this.rand() * 30, 'roam');
@@ -267,8 +347,19 @@ export class Game {
     this.wave = 0;
     this.nextBonus = BONUS_EVERY;
     this.planetDestroyed = false;
+    this.boss = null;
     this.spawnHumans();
     this.ship = this.newShip(this.camX);
+    this.nextWave();
+  }
+
+  /** Jump straight to a wave (debugging and tests). */
+  warp(wave: number): void {
+    if (this.phase === 'title') this.newGame();
+    this.wave = Math.max(0, wave - 1);
+    this.planetDestroyed = false;
+    this.spawnHumans();
+    this.ship.carrying = null;
     this.nextWave();
   }
 
@@ -298,43 +389,75 @@ export class Game {
     this.bullets = [];
     this.mines = [];
     this.lasers = [];
-    if (this.planetDestroyed && this.wave % 5 === 1) {
+    this.beams = [];
+    this.boss = null;
+    const section = sectionOf(this.wave);
+    const arrived = isFirstWaveOfSection(this.wave) && this.wave > 1;
+    if (arrived) {
+      // A new planet, with a fresh set of people to look after.
       this.planetDestroyed = false;
       this.spawnHumans();
+      this.emit({ type: 'section', index: sectionIndex(this.wave) });
       this.emit({ type: 'planet' });
-    }
-    this.toSpawn = Math.max(4, Math.round(Math.min(30, 10 + (this.wave - 1) * 3) * this.D.landers));
-    this.spawnT = 1.2;
-    this.baiterT = this.D.baiter;
-    const bombers = Math.min(this.wave - 1, 4);
-    for (let i = 0; i < bombers; i++) {
-      const x = wrapX(this.ship.x + WORLD_W * (0.25 + (0.5 * i) / Math.max(1, bombers)));
-      this.addEnemy('bomber', x, 80 + this.rand() * 30, 'roam');
+      this.emit({ type: 'flash', r: 1, g: 1, b: 1, a: 1 });
+      this.sfx('sector');
     }
     this.ship.alive = true;
     this.ship.invuln = 1.5;
     this.phase = 'play';
-    this.banner(`WAVE ${this.wave}`, this.planetDestroyed ? 'NO HUMANS LEFT' : 'PROTECT THE HUMANS', 2.4);
+    if (isBossWave(this.wave)) {
+      // Boss fight: no lander drops, no baiters, just the boss (and whatever it brings).
+      this.toSpawn = 0;
+      this.baiterT = Infinity;
+      this.boss = spawnBoss(this, section.boss);
+      this.banner('WARNING', `${section.bossName} APPROACHES`, 3.2);
+      this.subBanner = section.bossHint;
+      this.sfx('alarm');
+      return;
+    }
+    this.subBanner = '';
+    const loop = loopOf(this.wave);
+    this.toSpawn = Math.max(
+      4,
+      Math.round(Math.min(30 + loop * 6, 10 + (this.wave - 1) * 3) * this.D.landers),
+    );
+    this.spawnT = 1.2;
+    this.baiterT = this.D.baiter;
+    const bombers = Math.min(this.wave - 1, 4 + loop);
+    for (let i = 0; i < bombers; i++) {
+      const x = wrapX(this.ship.x + WORLD_W * (0.25 + (0.5 * i) / Math.max(1, bombers)));
+      this.addEnemy('bomber', x, 80 + this.rand() * 30, 'roam');
+    }
+    if (arrived || this.wave === 1) {
+      this.banner(`SECTOR ${sectorNumber(this.wave)}`, section.name, 3);
+      this.subBanner = `WAVE ${this.wave}  PROTECT THE HUMANS`;
+    } else {
+      this.banner(`WAVE ${this.wave}`, this.planetDestroyed ? 'NO HUMANS LEFT' : 'PROTECT THE HUMANS', 2.4);
+    }
     this.sfx('wave');
   }
+
+  /** Optional third line under the banner (boss hints). */
+  subBanner = '';
 
   private banner(text: string, sub: string, t: number): void {
     this.message = text;
     this.subMessage = sub;
     this.messageT = t;
+    this.subBanner = '';
   }
 
   // ---------------------------------------------------------------- helpers
 
-  private emit(e: GameEvent): void {
+  emit(e: GameEvent): void {
     this.events.push(e);
   }
 
-  private sfx(name: SfxName): void {
+  sfx(name: SfxName): void {
     this.emit({ type: 'sfx', name });
   }
 
-  private addScore(n: number, x?: number, y?: number): void {
+  addScore(n: number, x?: number, y?: number): void {
     this.score += n;
     if (x !== undefined && y !== undefined) this.emit({ type: 'popup', x, y, text: String(n) });
     while (this.score >= this.nextBonus) {
@@ -418,6 +541,7 @@ export class Game {
     this.updateEnemies(dt);
     this.updateHumans(dt);
     this.updateBullets(dt);
+    this.updateBossFight(dt);
     if (this.phase === 'play') {
       this.collideShip();
       this.checkPlanet();
@@ -487,6 +611,13 @@ export class Game {
   smartBomb(): void {
     this.bombs--;
     for (const e of this.enemies) if (!e.dead && this.onScreen(e.x, 12)) this.killEnemy(e, false);
+    const b = this.boss;
+    if (b && b.state === 'fight' && this.onScreen(b.x, 40)) {
+      // Bosses shrug off most of it, but it still hurts (and breaks a shard or two).
+      for (const p of b.parts) if (p.hp > 0 && p.alive && this.onScreen(p.x, 12)) damageBoss(this, b, p, 3);
+      if (b.state === 'fight') damageBoss(this, b, b.parts[0], b.maxHp * 0.06, true);
+    }
+    this.beams = [];
     this.bullets = [];
     this.mines = this.mines.filter((m) => !this.onScreen(m.x, 12));
     this.emit({ type: 'flash', r: 1, g: 1, b: 1, a: 0.9 });
@@ -557,7 +688,26 @@ export class Game {
           bestD = d;
         }
       }
-      if (best) {
+      // A boss part nearer along the beam soaks the shot instead.
+      const b = this.boss;
+      let bestPart = null;
+      if (b && b.state !== 'dying') {
+        for (const p of hittableParts(b)) {
+          if (Math.abs(p.y - l.y) > p.ry + 0.8) continue;
+          const d = deltaX(l.x0, p.x) * l.dir;
+          if (d >= l.tail - p.rx && d <= l.head + p.rx && d - p.rx < bestD) {
+            bestPart = p;
+            bestD = Math.max(0, d - p.rx);
+            best = null;
+          }
+        }
+      }
+      if (b && bestPart) {
+        l.head = Math.max(l.tail, bestD);
+        l.done = true;
+        const pts = damageBoss(this, b, bestPart, 1);
+        if (pts) this.addScore(pts);
+      } else if (best) {
         l.head = Math.max(l.tail, bestD);
         l.done = true;
         this.killEnemy(best, true);
@@ -643,7 +793,17 @@ export class Game {
     const dy = s.y - e.y;
     const d = Math.hypot(dx, dy) || 1;
     const sp = BULLET_SPEED * (1 + this.wave * 0.04) * this.D.bullet;
-    this.bullets.push({ x: e.x, y: e.y, vx: (dx / d) * sp, vy: (dy / d) * sp, t: 0 });
+    this.bullets.push({
+      x: e.x,
+      y: e.y,
+      vx: (dx / d) * sp,
+      vy: (dy / d) * sp,
+      t: 0,
+      r: 1.2,
+      g: 0,
+      life: 3.2,
+      style: 'orb',
+    });
     this.sfx('enemyShot');
   }
 
@@ -853,10 +1013,18 @@ export class Game {
   private updateBullets(dt: number): void {
     for (const b of this.bullets) {
       b.t += dt;
+      b.vy -= b.g * dt;
       b.x = wrapX(b.x + b.vx * dt);
       b.y += b.vy * dt;
+      // Lobbed shots burst on the ground.
+      if (b.y <= 0 && b.g > 0 && b.t < b.life) {
+        b.t = b.life;
+        if (this.onScreen(b.x, 40)) this.emit({ type: 'splash', x: b.x, y: 0, style: b.style });
+      }
     }
-    this.bullets = this.bullets.filter((b) => b.t < 3.2 && b.y > 0 && b.y < CEILING_Y + 10);
+    this.bullets = this.bullets.filter((b) => b.t < b.life && b.y > 0 && b.y < CEILING_Y + 40);
+    for (const m of this.beams) m.t += dt;
+    this.beams = this.beams.filter((m) => m.t < m.warn + m.on);
     for (const m of this.mines) m.t += dt;
     this.mines = this.mines.filter((m) => m.t < 8);
   }
@@ -874,8 +1042,22 @@ export class Game {
         return;
       }
     }
-    for (const b of this.bullets) if (hit(b.x, b.y, 1.2, 1.2)) return this.killShip();
+    for (const b of this.bullets) if (hit(b.x, b.y, b.r, b.r)) return this.killShip();
     for (const m of this.mines) if (m.t > 0.4 && hit(m.x, m.y, 1.6, 1.6)) return this.killShip();
+    for (const m of this.beams) {
+      if (
+        m.t >= m.warn &&
+        Math.abs(deltaX(m.x, s.x)) < m.half &&
+        Math.abs(s.y - m.y) < m.hh + 2 * this.D.hitbox
+      )
+        return this.killShip();
+    }
+    const b = this.boss;
+    if (b && b.state !== 'dying') {
+      for (const p of b.parts) {
+        if (p.alive && p.solid && p.lethal && hit(p.x, p.y, p.rx * 0.8, p.ry * 0.8)) return this.killShip();
+      }
+    }
   }
 
   killShip(): void {
@@ -913,6 +1095,13 @@ export class Game {
     for (const e of this.enemies) {
       if (Math.abs(deltaX(s.x, e.x)) < 60) e.x = wrapX(e.x + (deltaX(s.x, e.x) < 0 ? -90 : 90));
     }
+    // And don't respawn inside the boss.
+    const b = this.boss;
+    if (b && b.kind !== 'sandworm' && Math.abs(deltaX(s.x, b.x)) < 80) {
+      s.x = wrapX(b.x + (deltaX(b.x, s.x) < 0 ? -130 : 130));
+      this.camX = wrapX(s.x + s.facing * this.viewHalf * this.leadFrac);
+    }
+    this.beams = [];
     this.phase = 'play';
     this.phaseT = 0;
   }
@@ -928,7 +1117,38 @@ export class Game {
     this.banner('PLANET LOST', 'EVERY LANDER IS A MUTANT NOW', 3);
   }
 
+  private updateBossFight(dt: number): void {
+    const b = this.boss;
+    if (!b || this.phase === 'title' || this.phase === 'over') return;
+    updateBoss(this, b, dt);
+    if (b.state === 'dying' && b.stateT > BOSS_DIE_T) {
+      // The final blast takes everything it brought with it.
+      this.emit({
+        type: 'explode',
+        x: b.x,
+        y: b.y + (b.kind === 'walker' ? 40 : 0),
+        kind: 'boss',
+        boss: b.kind,
+        big: true,
+      });
+      this.emit({ type: 'flash', r: 1, g: 0.95, b: 0.8, a: 1 });
+      this.emit({ type: 'shake', amount: 16 });
+      this.sfx('bossDie');
+      for (const e of this.enemies) this.killEnemy(e, false);
+      this.bullets = [];
+      this.beams = [];
+      const pts = BOSS_SCORE * (sectionIndex(this.wave) + 1) * (1 + loopOf(this.wave));
+      this.addScore(pts, b.x, b.y + 12);
+      this.boss = null;
+      this.bossBeaten = b.name;
+    }
+  }
+
+  /** Name of the boss just beaten (for the wave-clear banner). */
+  private bossBeaten = '';
+
   private checkWaveClear(): void {
+    if (this.boss) return;
     if (this.toSpawn > 0 || this.enemies.some((e) => e.kind !== 'baiter')) return;
     const alive = this.humans.filter((h) => h.state !== 'dead' && h.state !== 'falling').length;
     const bonus = alive * 100 * Math.min(this.wave, 5);
@@ -944,7 +1164,18 @@ export class Game {
     this.bullets = [];
     this.phase = 'waveEnd';
     this.phaseT = 0;
-    this.banner(`WAVE ${this.wave} CLEARED`, `${alive} HUMANS SAFE  BONUS ${bonus}`, WAVE_END_TIME);
+    if (this.bossBeaten) {
+      this.banner(
+        `${this.bossBeaten} DESTROYED`,
+        `${alive} HUMANS SAFE  BONUS ${bonus}`,
+        WAVE_END_TIME + 1.4,
+      );
+      this.subBanner = `NEXT STOP  ${sectionOf(this.wave + 1).name}`;
+      this.bossBeaten = '';
+      this.phaseT = -1.4;
+    } else {
+      this.banner(`WAVE ${this.wave} CLEARED`, `${alive} HUMANS SAFE  BONUS ${bonus}`, WAVE_END_TIME);
+    }
     this.sfx('wave');
   }
 

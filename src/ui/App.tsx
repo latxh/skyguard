@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import { renderOffline, Sfx } from '../audio/sfx';
 import { DIFFICULTIES, isDifficulty } from '../game/difficulty';
 import { Game } from '../game/Game';
-import { Terrain } from '../game/terrain';
 import { Renderer } from '../render/Renderer';
 import { CAMERA_MODES, CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode } from '../render/view';
 import { drawHud, hudHits, hudOptions } from './hud';
@@ -29,8 +28,7 @@ export function App() {
       errRef.current!.textContent = `Skyguard needs WebGL2. ${(e as Error).message}`;
       return;
     }
-    const terrain = new Terrain();
-    const view = new View(renderer, terrain);
+    const view = new View(renderer);
     const game = new Game();
     // High scores per difficulty (the first build kept one score: it counts as medium).
     for (const d of DIFFICULTIES) {
@@ -150,7 +148,7 @@ export function App() {
     // `?debug` exposes the game for poking at from the console.
     if (new URLSearchParams(location.search).has('debug')) {
       Object.assign(window, {
-        skyguard: { game, view, renderer, terrain, debug, renderSfx: renderOffline, hudHits },
+        skyguard: { game, view, renderer, debug, renderSfx: renderOffline, hudHits },
       });
     }
 
@@ -158,7 +156,7 @@ export function App() {
     let last = performance.now();
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
       last = now;
       if (keys.take('pause') && game.phase !== 'title') paused = !paused;
       if (keys.take('mute')) {
@@ -195,7 +193,7 @@ export function App() {
         keys.read();
       }
       renderer.render(view.frame(game, running ? dt : 0));
-      drawHud(hctx, game, view, renderer, terrain, paused);
+      drawHud(hctx, game, view, renderer, view.terrain, paused);
     };
     raf = requestAnimationFrame(loop);
 

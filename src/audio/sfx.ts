@@ -287,6 +287,43 @@ const VOICES: Record<SfxName, Voice> = {
   },
   enemyShot: (c, o, t) => tone(c, o, t, 'square', 520, 300, 0.09, 0.025),
   mine: (c, o, t) => tone(c, o, t, 'sine', 900, 900, 0.05, 0.02),
+  alarm: (c, o, t) => {
+    for (let i = 0; i < 3; i++) {
+      tone(c, o, t + i * 0.55, 'sawtooth', 440, 880, 0.26, 0.05, 'lin');
+      tone(c, o, t + i * 0.55 + 0.26, 'sawtooth', 880, 440, 0.26, 0.05, 'lin');
+    }
+  },
+  bossHit: (c, o, t) => {
+    tone(c, o, t, 'square', 320, 170, 0.05, 0.03);
+    noise(c, o, t, 0.06, 0.08, 4000, 800);
+  },
+  clank: (c, o, t) => {
+    tone(c, o, t, 'triangle', 1850, 1750, 0.09, 0.04);
+    tone(c, o, t, 'sine', 2700, 2650, 0.06, 0.02);
+  },
+  bossDie: (c, o, t) =>
+    blast(c, o, t, { dur: 3, gain: 0.12, thump: 70, bright: 2600, crackles: 18, wet: 0.5 }),
+  bossShot: (c, o, t) => tone(c, o, t, 'square', 300, 150, 0.13, 0.03),
+  beamCharge: (c, o, t) => {
+    tone(c, o, t, 'sine', 200, 1600, 1.1, 0.05, 'lin');
+    tone(c, o, t, 'triangle', 205, 1620, 1.1, 0.03, 'lin');
+  },
+  beam: (c, o, t) => {
+    noise(c, o, t, 0.9, 0.18, 6000, 1500);
+    tone(c, o, t, 'sawtooth', 130, 110, 0.9, 0.06, 'lin');
+  },
+  stomp: (c, o, t) => blast(c, o, t, { dur: 0.8, gain: 0.08, thump: 70, bright: 700, crackles: 3, wet: 0.3 }),
+  flame: (c, o, t) => noise(c, o, t, 0.35, 0.12, 3200, 600),
+  roar: (c, o, t) => {
+    tone(c, o, t, 'sawtooth', 70, 150, 0.7, 0.09, 'lin');
+    tone(c, o, t, 'square', 74, 140, 0.7, 0.05, 'lin');
+    noise(c, o, t, 0.8, 0.3, 1200, 200);
+  },
+  sector: (c, o, t) => {
+    tone(c, o, t, 'sine', 150, 3000, 0.8, 0.08);
+    noise(c, o, t, 1.2, 0.2, 300, 8000);
+    arp(c, o, t + 0.8, [392, 523, 659, 784, 1047], 0.08, 0.05, 'triangle');
+  },
 };
 
 /** Render one sound offline (for `?debug` listening tests): returns the samples, mono. */

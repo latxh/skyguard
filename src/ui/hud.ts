@@ -6,6 +6,8 @@ import { drawText, drawTextCentred, textWidth } from '../render/font';
 import type { Renderer } from '../render/Renderer';
 import type { View } from '../render/view';
 import type { Terrain } from '../game/terrain';
+import { sectionOf } from '../game/sections';
+import { THEMES } from '../render/themes';
 
 const INK = '#f4f0ff';
 const GOLD = '#ffd34a';
@@ -87,11 +89,13 @@ export function drawHud(
   for (let i = 0; i < Math.min(g.lives, 6); i++) shipIcon(ctx, L + i * 9, 15);
   for (let i = 0; i < Math.min(g.bombs, 8); i++) bombIcon(ctx, L + i * 5, 21);
 
-  // Wave + humans left, top right.
+  // Wave + planet + humans left, top right.
   const waveText = `WAVE ${g.wave}`;
   drawText(ctx, waveText, RX - textWidth(waveText), 5, INK);
   const diff = RULES[g.difficulty].label;
   drawText(ctx, diff, RX - textWidth(waveText) - 8 - textWidth(diff), 5, DIM);
+  const planet = sectionOf(g.wave).name;
+  drawText(ctx, planet, RX - textWidth(planet), 23, DIM);
   for (let i = 0; i < g.humans.length; i++) {
     const h = g.humans[i];
     const c =
@@ -105,7 +109,8 @@ export function drawHud(
     humanIcon(ctx, RX - (g.humans.length - i) * 5, 15, c);
   }
 
-  drawScanner(ctx, g, terrain, W);
+  drawScanner(ctx, g, terrain, W, THEMES[Math.max(0, view.theme)].scanner);
+  if (g.boss) drawBossBar(ctx, g, W, H, t);
   if (view.mode === 'side') drawEdgeAlerts(ctx, g, r, W, H, t);
   else drawChaseAlerts(ctx, g, W, H, t);
   if (view.firstPerson > 0.5 && g.ship.alive) drawReticle(ctx, g, r);
@@ -121,8 +126,11 @@ export function drawHud(
   // Banners.
   if (g.messageT > 0 && g.message && !paused) {
     const y = Math.round(H * 0.36);
-    drawTextCentred(ctx, g.message, W / 2, y, g.phase === 'over' ? RED : GOLD, 2);
+    const warning = g.message === 'WARNING';
+    if (!warning || Math.floor(t * 4) % 2)
+      drawTextCentred(ctx, g.message, W / 2, y, g.phase === 'over' || warning ? RED : GOLD, 2);
     if (g.subMessage) drawTextCentred(ctx, g.subMessage, W / 2, y + 20, INK);
+    if (g.subBanner) drawTextCentred(ctx, g.subBanner, W / 2, y + 31, DIM);
   }
   if (g.phase === 'over') {
     drawTextCentred(
@@ -162,6 +170,8 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
   ctx.fillRect(0, H - 51, W, 46);
   drawTextCentred(ctx, 'THE ALIENS ARE TAKING OUR PEOPLE', W / 2, y, INK);
   drawTextCentred(ctx, 'SHOOT THEM DOWN  CATCH THE FALLING  BRING THEM HOME', W / 2, y + 11, DIM);
+  const showing = sectionOf(1 + 5 * (Math.max(0, Math.floor(t / 9)) % 5)).name;
+  drawTextCentred(ctx, `5 PLANETS  5 BOSSES   NOW SHOWING ${showing}`, W / 2, g.hiscore ? 16 : 6, DIM);
   // Difficulty picker.
   const items = DIFFICULTIES.map((d) => RULES[d].label);
   const gap = 14;
@@ -211,7 +221,32 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
 }
 
 /** Defender's scanner: the whole planet in a strip, centred on the camera. */
-function drawScanner(ctx: CanvasRenderingContext2D, g: Game, terrain: Terrain, W: number): void {
+/** The boss's health along the bottom of the screen. */
+function drawBossBar(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number, t: number): void {
+  const b = g.boss!;
+  if (b.state === 'enter' && b.stateT < 0.8) return;
+  const bw = Math.min(Math.round(W * 0.5), 260);
+  const bx = Math.round((W - bw) / 2);
+  const by = H - 12 - (hudOptions.touch ? 0 : 0);
+  const name = b.name;
+  drawTextCentred(ctx, name, W / 2, by - 10, b.enraged && Math.floor(t * 4) % 2 ? RED : INK);
+  ctx.fillStyle = 'rgba(10, 4, 30, 0.75)';
+  ctx.fillRect(bx - 1, by - 1, bw + 2, 6);
+  const f = Math.max(0, b.hp / b.maxHp);
+  ctx.fillStyle = b.flash > 0 ? '#ffffff' : b.enraged ? RED : GOLD;
+  ctx.fillRect(bx, by, Math.round(bw * f), 4);
+  // A notch at half health, where it gets angry.
+  ctx.fillStyle = '#1a0f3a';
+  ctx.fillRect(bx + Math.round(bw / 2), by, 1, 4);
+}
+
+function drawScanner(
+  ctx: CanvasRenderingContext2D,
+  g: Game,
+  terrain: Terrain,
+  W: number,
+  ground = '#4a3d76',
+): void {
   const sw = Math.min(Math.round(W * 0.42), 240) & ~1;
   const sh = 30;
   const sx = Math.round((W - sw) / 2);
@@ -227,7 +262,7 @@ function drawScanner(ctx: CanvasRenderingContext2D, g: Game, terrain: Terrain, W
   const toY = (y: number) => sy + sh - 2 - (y / (CEILING_Y + 8)) * (sh - 4);
   // Mountains.
   if (!g.planetDestroyed) {
-    ctx.fillStyle = '#4a3d76';
+    ctx.fillStyle = ground;
     for (let px = 0; px < sw; px++) {
       const wx = g.camX + ((px - sw / 2) / sw) * WORLD_W;
       const hgt = terrain.skylineAt(wx) * 0.35;
@@ -257,6 +292,11 @@ function drawScanner(ctx: CanvasRenderingContext2D, g: Game, terrain: Terrain, W
     dot(h.x, h.y + 2, blink ? RED : DOT.human);
   }
   for (const e of g.enemies) dot(e.x, Math.min(e.y, CEILING_Y), DOT[e.kind], 2);
+  if (g.boss && Math.floor(g.time * 4) % 2) {
+    const b = g.boss;
+    ctx.fillStyle = RED;
+    ctx.fillRect(Math.round(toX(b.x)) - 2, Math.round(toY(Math.min(Math.max(b.y, 10), CEILING_Y))) - 1, 5, 3);
+  }
   if (g.ship.alive) dot(g.ship.x, g.ship.y, DOT.ship, 2);
 }
 
@@ -325,7 +365,7 @@ function drawChaseAlerts(ctx: CanvasRenderingContext2D, g: Game, W: number, H: n
     drawText(ctx, '!', cx - 2, y + 6, RED, 1, null);
   }
   if (behind) {
-    const y = H - 8;
+    const y = g.boss ? H - 30 : H - 8;
     for (let i = 0; i < 4; i++) ctx.fillRect(cx - i, y - i, i * 2 + 1, 1);
     drawText(ctx, 'BEHIND', cx - Math.round(textWidth('BEHIND') / 2), y - 14, RED, 1, null);
   }

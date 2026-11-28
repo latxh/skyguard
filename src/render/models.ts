@@ -34,6 +34,44 @@ export const PAL = {
   logoSide: 30,
   redGlow: 31,
   pinkGlow: 32,
+  // Planet scenery.
+  sand: 33,
+  sandDark: 34,
+  cactus: 35,
+  cactusDark: 36,
+  bone: 37,
+  snow: 38,
+  ice: 39,
+  iceGlow: 40,
+  pine: 41,
+  obsidian: 42,
+  obsidianHi: 43,
+  lava: 44,
+  lavaHot: 45,
+  shroomCap: 46,
+  shroomStem: 47,
+  voidFlesh: 48,
+  voidDark: 49,
+  // Bosses.
+  hullDark: 50,
+  wormSkin: 51,
+  wormPlate: 52,
+  wormBelly: 53,
+  tooth: 54,
+  iron: 55,
+  ironDark: 56,
+  rust: 57,
+  brain: 58,
+  brainDark: 59,
+  eyeWhite: 60,
+  iris: 61,
+  pupil: 62,
+  tentacle: 63,
+  tentacleDark: 64,
+  prismCore: 65,
+  shard: 66,
+  hullMid: 67,
+  amberGlow: 68,
 } as const;
 
 export const PALETTE: PaletteEntry[] = [];
@@ -70,6 +108,42 @@ PALETTE[PAL.logoFace] = hex('#ffcf4a');
 PALETTE[PAL.logoSide] = hex('#e5412f');
 PALETTE[PAL.redGlow] = hex('#ff4a3a', true);
 PALETTE[PAL.pinkGlow] = hex('#ff7ad9', true);
+PALETTE[PAL.sand] = hex('#e2b36b');
+PALETTE[PAL.sandDark] = hex('#b9844a');
+PALETTE[PAL.cactus] = hex('#4f9a4a');
+PALETTE[PAL.cactusDark] = hex('#2f6b3a');
+PALETTE[PAL.bone] = hex('#efe6cf');
+PALETTE[PAL.snow] = hex('#f4f7ff');
+PALETTE[PAL.ice] = hex('#9fdcf5');
+PALETTE[PAL.iceGlow] = hex('#bff4ff', true);
+PALETTE[PAL.pine] = hex('#2c6a5a');
+PALETTE[PAL.obsidian] = hex('#2a2234');
+PALETTE[PAL.obsidianHi] = hex('#4a3d5e');
+PALETTE[PAL.lava] = hex('#ff6a1a', true);
+PALETTE[PAL.lavaHot] = hex('#ffd04a', true);
+PALETTE[PAL.shroomCap] = hex('#3fffd2', true);
+PALETTE[PAL.shroomStem] = hex('#c9b8ff');
+PALETTE[PAL.voidFlesh] = hex('#6b2f8f');
+PALETTE[PAL.voidDark] = hex('#2b1640');
+PALETTE[PAL.hullDark] = hex('#4a5068');
+PALETTE[PAL.wormSkin] = hex('#8d5f9e');
+PALETTE[PAL.wormPlate] = hex('#4f3466');
+PALETTE[PAL.wormBelly] = hex('#e9c9a0');
+PALETTE[PAL.tooth] = hex('#fff4d8');
+PALETTE[PAL.iron] = hex('#6a6c7c');
+PALETTE[PAL.ironDark] = hex('#383a48');
+PALETTE[PAL.rust] = hex('#9a4a2a');
+PALETTE[PAL.brain] = hex('#ff8fb8');
+PALETTE[PAL.brainDark] = hex('#c0507e');
+PALETTE[PAL.eyeWhite] = hex('#fff4f0', true);
+PALETTE[PAL.iris] = hex('#ff2a3a', true);
+PALETTE[PAL.pupil] = hex('#1a0010');
+PALETTE[PAL.tentacle] = hex('#a8407a');
+PALETTE[PAL.tentacleDark] = hex('#6b2050');
+PALETTE[PAL.prismCore] = hex('#e9fbff', true);
+PALETTE[PAL.shard] = hex('#7fd0f5');
+PALETTE[PAL.hullMid] = hex('#b7bfd3');
+PALETTE[PAL.amberGlow] = hex('#ffb347', true);
 
 /** The player's ship. Nose points +x. 17 × 7 × 9 voxels. */
 export function shipModel(): VoxelGrid {
