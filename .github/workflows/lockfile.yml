@@ -1,0 +1,22 @@
+# Manual: resolves pnpm-lock.yaml on a runner (the dev sandbox can't reach the npm registry, and an
+# offline install there drops other platforms' optional packages). Download the artifact and commit it.
+name: Refresh lockfile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --lockfile-only
+      - uses: actions/upload-artifact@v5
+        with:
+          name: pnpm-lock
+          path: pnpm-lock.yaml
