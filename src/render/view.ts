@@ -51,7 +51,8 @@ export interface Popup {
 const SIZE = { ship: 1.15, enemy: 1.15, human: 0.78, logo: 2.3 };
 export const LOGO_TEXT = 'SKYGUARD';
 
-export type CameraMode = 'side' | 'chase';
+export type CameraMode = 'side' | 'chase' | 'first';
+export const CAMERA_MODES: CameraMode[] = ['side', 'chase', 'first'];
 
 /** Side camera: the classic Defender view, looking at the play plane from the front. */
 const SIDE_Y = 58;
@@ -68,12 +69,20 @@ const CHASE = {
   /** Pulls back a little at speed (seconds of velocity). */
   speedPull: 0.035,
 };
-/** The rules' "screen" in the chase view: from just behind the ship to about laser range ahead. */
+/** Cockpit camera: just ahead of the ship's centre, a little up, looking down the nose. */
+const FIRST = {
+  forward: 4,
+  up: 2.5,
+  look: 100,
+  /** Look-target drop (a touch of down-angle so the ground ahead stays in view). */
+  down: 6,
+  /** Look-target rise per unit of climb rate. */
+  pitch: 0.06,
+  fovY: (66 * Math.PI) / 180,
+};
+/** The rules' "screen" in the chase and cockpit views: from just behind the ship to about laser range ahead. */
 export const CHASE_VIEW_HALF = 190;
 export const CHASE_LEAD_FRAC = 0.95;
-
-const smooth = (t: number) => t * t * (3 - 2 * t);
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export class View {
   readonly particles = new Particles();
@@ -88,7 +97,6 @@ export class View {
   private camRef = 0;
   /** Which camera the player picked, and the live camera state easing towards it. */
   mode: CameraMode = 'side';
-  private chase = 0;
   private camTurn = 1;
   private followY = 60;
 
@@ -215,7 +223,7 @@ export class View {
     const camX = game.camX;
     const s = game.ship;
     const cam = this.camera(game, dt);
-    // The chase camera sees a long way down the lane; the GPU clips what's off to the sides.
+    // The chase and cockpit cameras see a long way down the lane; the GPU clips what's off to the sides.
     const reach = cam.chase > 0 ? 950 : game.viewHalf * 1.3;
     const near = (x: number, m = 60) => Math.abs(deltaX(camX, x)) < reach + m;
 
@@ -234,7 +242,7 @@ export class View {
     // Ship.
     this.trailT += dt;
     if (s.alive && game.phase !== 'title' && game.phase !== 'over') {
-      const blink = s.invuln > 0 && Math.floor(t * 14) % 2 === 0;
+      const blink = (s.invuln > 0 && Math.floor(t * 14) % 2 === 0) || this.w.first > 0.5;
       const ry = ((1 - s.turn) / 2) * Math.PI;
       if (!blink) {
         models.push({
@@ -364,18 +372,33 @@ export class View {
     };
   }
 
-  /** Side view, chase view, or a swing between the two. */
+  /** Weights of the three camera poses; they ease towards the picked one so switching blends. */
+  private w = { side: 1, chase: 0, first: 0 };
+
+  /** How much of the frame is seen from the cockpit (the ship model hides past half). */
+  get firstPerson(): number {
+    return this.w.first;
+  }
+
+  /** Side view, chase view, cockpit view, or a blend while switching. */
   private camera(game: Game, dt: number): Cam {
     const s = game.ship;
     const camX = game.camX;
     const playing = game.phase !== 'title' && game.phase !== 'over';
-    const want = this.mode === 'chase' && playing ? 1 : 0;
-    this.chase += (want - this.chase) * ease(2.6, dt);
-    if (Math.abs(want - this.chase) < 0.002) this.chase = want;
-    // The chase camera swings round the sea side of the ship when it reverses, slower than the ship.
+    const pick: CameraMode = playing ? this.mode : 'side';
+    const w = this.w;
+    let sum = 0;
+    for (const m of ['side', 'chase', 'first'] as const) {
+      const want = m === pick ? 1 : 0;
+      w[m] += (want - w[m]) * ease(2.6, dt);
+      if (Math.abs(want - w[m]) < 0.002) w[m] = want;
+      sum += w[m];
+    }
+    for (const m of ['side', 'chase', 'first'] as const) w[m] /= sum;
+    // Turning round: the chase camera swings out over the sea, the cockpit view pans past the
+    // mountains; both a little slower than the ship itself.
     this.camTurn += (s.facing - this.camTurn) * ease(3.4, dt);
     this.followY += (s.y - this.followY) * ease(4, dt);
-    const k = smooth(this.chase);
 
     const sh = this.shake;
     const jx = (Math.random() - 0.5) * sh;
@@ -389,39 +412,76 @@ export class View {
       chase: 0,
       skyScroll: camX,
     };
-    if (k === 0) return side;
+    if (w.side === 1) return side;
 
     const a = Math.acos(clamp(this.camTurn, -1, 1));
     const ca = Math.cos(a);
     const sa = Math.sin(a);
     const sx = camX + deltaX(camX, s.x);
-    const fy = this.followY;
-    // Ride a bit above the ship, drifting towards mid-sky so the whole altitude band stays in view.
-    const ey = fy + CHASE.up + (64 - fy) * 0.22;
-    const ty = fy + (64 - fy) * 0.3;
-    const ex = sx - ca * CHASE.back - s.vx * CHASE.speedPull;
-    const j = sh * 0.6;
-    const chase: Cam = {
-      eye: [ex + jx * 0.4, ey + jy * 0.6, CHASE.side + sa * CHASE.swing + j * (Math.random() - 0.5)],
-      target: [sx + ca * CHASE.ahead, ty, 0],
-      fovY: CHASE.fovY,
-      curveX: ex,
-      curve: CHASE.curve,
-      chase: 1,
-      skyScroll: (a / Math.PI) * 15000,
+    const skyScroll = (a / Math.PI) * 15000;
+    const poses: [Cam, number][] = [[side, w.side]];
+
+    if (w.chase > 0) {
+      const fy = this.followY;
+      // Ride a bit above the ship, drifting towards mid-sky so the whole altitude band stays in view.
+      const ey = fy + CHASE.up + (64 - fy) * 0.22;
+      const ty = fy + (64 - fy) * 0.3;
+      const ex = sx - ca * CHASE.back - s.vx * CHASE.speedPull;
+      const j = sh * 0.6;
+      poses.push([
+        {
+          eye: [ex + jx * 0.4, ey + jy * 0.6, CHASE.side + sa * CHASE.swing + j * (Math.random() - 0.5)],
+          target: [sx + ca * CHASE.ahead, ty, 0],
+          fovY: CHASE.fovY,
+          curveX: ex,
+          curve: CHASE.curve,
+          chase: 1,
+          skyScroll,
+        },
+        w.chase,
+      ]);
+    }
+
+    if (w.first > 0) {
+      // In the cockpit, looking along the nose; the view tips with the climb rate.
+      const ex = sx + ca * FIRST.forward;
+      const ey = s.y + FIRST.up;
+      const look = FIRST.look;
+      poses.push([
+        {
+          eye: [ex + jx * 0.3, ey + jy * 0.3, 0],
+          target: [ex + ca * look, ey + s.vy * FIRST.pitch - FIRST.down, -sa * look],
+          fovY: FIRST.fovY,
+          curveX: ex,
+          curve: CHASE.curve,
+          chase: 1,
+          skyScroll,
+        },
+        w.first,
+      ]);
+    }
+
+    const out: Cam = {
+      eye: [0, 0, 0],
+      target: [0, 0, 0],
+      fovY: 0,
+      curveX: 0,
+      curve: 0,
+      chase: 0,
+      skyScroll: 0,
     };
-    if (k === 1) return chase;
-    const mix3 = (p: number[], q: number[]) =>
-      [lerp(p[0], q[0], k), lerp(p[1], q[1], k), lerp(p[2], q[2], k)] as [number, number, number];
-    return {
-      eye: mix3(side.eye, chase.eye),
-      target: mix3(side.target, chase.target),
-      fovY: lerp(side.fovY, chase.fovY, k),
-      curveX: lerp(side.curveX, chase.curveX, k),
-      curve: lerp(side.curve, chase.curve, k),
-      chase: k,
-      skyScroll: lerp(side.skyScroll, chase.skyScroll, k),
-    };
+    for (const [c, k] of poses) {
+      for (let i = 0; i < 3; i++) {
+        out.eye[i] += c.eye[i] * k;
+        out.target[i] += c.target[i] * k;
+      }
+      out.fovY += c.fovY * k;
+      out.curveX += c.curveX * k;
+      out.curve += c.curve * k;
+      out.chase += c.chase * k;
+      out.skyScroll += c.skyScroll * k;
+    }
+    return out;
   }
 
   private drawEnemy(e: Enemy, t: number, models: ModelDraw[]): void {

@@ -85,7 +85,8 @@ export function drawHud(
   }
 
   drawScanner(ctx, g, terrain, W);
-  if (view.mode === 'chase') drawChaseAlerts(ctx, g, W, H, t);
+  if (view.mode !== 'side') drawChaseAlerts(ctx, g, W, H, t);
+  if (view.firstPerson > 0.5 && g.ship.alive) drawReticle(ctx, g, r);
   else drawEdgeAlerts(ctx, g, r, W, H, t);
 
   // Score popups in the world.
@@ -125,7 +126,7 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
     'ARROWS OR WASD  FLY',
     'SPACE  FIRE',
     'X  SMART BOMB    H  HYPERSPACE',
-    'C  CHASE CAM    P  PAUSE    M  SOUND',
+    'C  CAMERA    P  PAUSE    M  SOUND',
   ];
   keys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 46 + i * 10, DIM));
   if (g.hiscore) drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}`, W / 2, 6, INK);
@@ -208,7 +209,25 @@ function drawEdgeAlerts(
   }
 }
 
-/** Chase view: abductions out of sight get an arrow at the top (ahead) or bottom (behind). */
+/** Cockpit view: a gunsight where the lasers go, at the edge of their range. */
+function drawReticle(ctx: CanvasRenderingContext2D, g: Game, r: Renderer): void {
+  const s = g.ship;
+  const p = r.project(s.x + s.facing * 160, s.y - 0.5);
+  if (!p) return;
+  const x = Math.round(p[0]);
+  const y = Math.round(p[1]);
+  ctx.fillStyle = 'rgba(124, 255, 240, 0.8)';
+  for (const [dx, dy, w, h] of [
+    [-7, 0, 4, 1],
+    [4, 0, 4, 1],
+    [0, -7, 1, 4],
+    [0, 4, 1, 4],
+  ])
+    ctx.fillRect(x + dx, y + dy, w, h);
+  ctx.fillRect(x, y, 1, 1);
+}
+
+/** Chase and cockpit views: abductions out of sight get an arrow at the top (ahead) or bottom (behind). */
 function drawChaseAlerts(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number, t: number): void {
   if (Math.floor(t * 4) % 2 || g.phase !== 'play') return;
   let ahead = false;

@@ -3,9 +3,9 @@ import { Sfx } from '../audio/sfx';
 import { Game } from '../game/Game';
 import { Terrain } from '../game/terrain';
 import { Renderer } from '../render/Renderer';
-import { CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode } from '../render/view';
+import { CAMERA_MODES, CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode } from '../render/view';
 import { drawHud } from './hud';
-import { chaseInput, Keys } from './keys';
+import { Keys } from './keys';
 
 const HISCORE_KEY = 'skyguard.hiscore.v1';
 const CAMERA_KEY = 'skyguard.camera';
@@ -36,10 +36,11 @@ export function App() {
     keys.onAny = () => sfx.unlock();
     const hctx = hud.getContext('2d')!;
     let paused = false;
-    view.mode = (localStorage.getItem(CAMERA_KEY) as CameraMode) === 'chase' ? 'chase' : 'side';
+    const saved = localStorage.getItem(CAMERA_KEY) as CameraMode;
+    view.mode = CAMERA_MODES.includes(saved) ? saved : 'side';
     /** The rules' notion of "on screen" follows the camera. */
     const syncView = () => {
-      const chase = view.mode === 'chase';
+      const chase = view.mode !== 'side';
       game.viewHalf = chase ? CHASE_VIEW_HALF : renderer.viewHalf;
       game.leadFrac = chase ? CHASE_LEAD_FRAC : 0.42;
     };
@@ -80,19 +81,13 @@ export function App() {
         localStorage.setItem('skyguard.muted', sfx.muted ? '1' : '0');
       }
       if (keys.take('camera')) {
-        view.mode = view.mode === 'chase' ? 'side' : 'chase';
+        view.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(view.mode) + 1) % CAMERA_MODES.length];
         localStorage.setItem(CAMERA_KEY, view.mode);
         syncView();
       }
       const running = !paused && !debug.freeze;
-      // Always drain the tap so a stale press can't flip the ship later.
-      const reverse = keys.take('left');
       if (running) {
-        const raw = keys.read();
-        game.update(
-          dt,
-          view.mode === 'chase' && game.phase !== 'title' ? chaseInput(raw, game.ship, reverse) : raw,
-        );
+        game.update(dt, keys.read());
         const events = game.takeEvents();
         view.handle(events, game);
         sfx.handle(events);
