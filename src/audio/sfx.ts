@@ -1,10 +1,10 @@
 /** Synthesized arcade sound effects (WebAudio, no samples). */
 import type { GameEvent, SfxName } from '../game/Game';
 
-type Voice = (ctx: AudioContext, out: AudioNode, t: number) => void;
+type Voice = (ctx: BaseAudioContext, out: AudioNode, t: number) => void;
 
 function tone(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   out: AudioNode,
   t: number,
   type: OscillatorType,
@@ -29,7 +29,7 @@ function tone(
 
 let noiseBuf: AudioBuffer | null = null;
 function noise(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   out: AudioNode,
   t: number,
   dur: number,
@@ -37,13 +37,8 @@ function noise(
   f0: number,
   f1: number,
 ): void {
-  if (!noiseBuf) {
-    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    const d = noiseBuf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  }
   const s = ctx.createBufferSource();
-  s.buffer = noiseBuf;
+  s.buffer = white(ctx);
   const f = ctx.createBiquadFilter();
   f.type = 'lowpass';
   f.frequency.setValueAtTime(f0, t);
@@ -56,8 +51,191 @@ function noise(
   s.stop(t + dur + 0.02);
 }
 
+let brownBuf: AudioBuffer | null = null;
+/** Brown (red) noise: most of its energy is low down, the raw material of a rumble. */
+function brown(ctx: BaseAudioContext): AudioBuffer {
+  if (!brownBuf) {
+    brownBuf = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
+    const d = brownBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) {
+      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+      d[i] = last * 3.5;
+    }
+  }
+  return brownBuf;
+}
+
+function white(ctx: BaseAudioContext): AudioBuffer {
+  if (!noiseBuf) {
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  return noiseBuf;
+}
+
+let shaperCurve: Float32Array<ArrayBuffer> | null = null;
+/** Soft clipping: the overdriven grit that makes a blast sound loud rather than just hissy. */
+function softClip(ctx: BaseAudioContext): WaveShaperNode {
+  if (!shaperCurve) {
+    shaperCurve = new Float32Array(1024);
+    for (let i = 0; i < shaperCurve.length; i++) {
+      const x = (i / (shaperCurve.length - 1)) * 2 - 1;
+      shaperCurve[i] = Math.tanh(x * 3) / Math.tanh(3);
+    }
+  }
+  const w = ctx.createWaveShaper();
+  w.curve = shaperCurve;
+  w.oversample = '2x';
+  return w;
+}
+
+/** A shared reverb send (set up on unlock) so blasts ring out instead of stopping dead. */
+const fx: { reverb: AudioNode | null } = { reverb: null };
+
+/** Envelope: a few-ms attack (no click), a short hold, then an exponential tail. */
+function env(g: GainNode, t: number, peak: number, hold: number, tau: number, end: number): void {
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.004);
+  g.gain.setValueAtTime(peak, t + 0.004 + hold);
+  g.gain.setTargetAtTime(0, t + 0.004 + hold, tau);
+  g.gain.setValueAtTime(0, end);
+}
+
+function src(
+  ctx: BaseAudioContext,
+  buf: AudioBuffer,
+  t: number,
+  end: number,
+  rate = 1,
+): AudioBufferSourceNode {
+  const s = ctx.createBufferSource();
+  s.buffer = buf;
+  s.loop = true;
+  s.playbackRate.value = rate;
+  s.start(t, Math.random() * (buf.duration - 0.1));
+  s.stop(end);
+  return s;
+}
+
+interface Blast {
+  /** Overall length in seconds (the rumble's tail). */
+  dur: number;
+  /** Overall loudness. */
+  gain: number;
+  /** Low thump start pitch (Hz); 0 for none. */
+  thump: number;
+  /** How bright the initial crack is (lowpass start, Hz). */
+  bright: number;
+  /** Number of debris crackles in the tail. */
+  crackles: number;
+  /** Reverb send amount. */
+  wet: number;
+}
+
+/**
+ * An explosion: a bright crack, a noise body whose lowpass closes as it decays, a brown-noise
+ * rumble underneath, a pitched-down sub thump, and scattered debris crackles — all through soft
+ * clipping, with a reverb send. Each play is randomized a little so repeats don't sound canned.
+ */
+function blast(ctx: BaseAudioContext, out: AudioNode, t: number, b: Blast): void {
+  const r = () => 0.85 + Math.random() * 0.3;
+  const end = t + b.dur + 0.1;
+  // Layers sum into a driven bus, get soft-clipped, then scaled to the blast's loudness.
+  const bus = ctx.createGain();
+  bus.gain.value = 1.6;
+  const clip = softClip(ctx);
+  const level = ctx.createGain();
+  level.gain.value = b.gain;
+  bus.connect(clip).connect(level).connect(out);
+  if (fx.reverb && b.wet > 0) {
+    const send = ctx.createGain();
+    send.gain.value = b.wet;
+    level.connect(send).connect(fx.reverb);
+  }
+
+  // Crack: very short, bright.
+  {
+    const f = ctx.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.value = 900 * r();
+    const g = ctx.createGain();
+    env(g, t, 0.55, 0.005, 0.025, end);
+    src(ctx, white(ctx), t, t + 0.25)
+      .connect(f)
+      .connect(g)
+      .connect(bus);
+  }
+  // Body: noise with a lowpass that closes from bright to dull.
+  {
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.Q.value = 0.9;
+    f.frequency.setValueAtTime(b.bright * r(), t);
+    f.frequency.exponentialRampToValueAtTime(220 * r(), t + b.dur * 0.45);
+    f.frequency.exponentialRampToValueAtTime(80, t + b.dur);
+    const g = ctx.createGain();
+    env(g, t, 0.75, 0.02, b.dur * 0.16, end);
+    src(ctx, white(ctx), t, end).connect(f).connect(g).connect(bus);
+  }
+  // Rumble: brown noise, low and long.
+  {
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(420 * r(), t);
+    f.frequency.exponentialRampToValueAtTime(90, t + b.dur);
+    const g = ctx.createGain();
+    env(g, t, 1.1, 0.05, b.dur * 0.3, end);
+    src(ctx, brown(ctx), t, end, 0.6 * r())
+      .connect(f)
+      .connect(g)
+      .connect(bus);
+  }
+  // Sub thump: a sine that drops in pitch, felt more than heard.
+  if (b.thump > 0) {
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    const f0 = b.thump * r();
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f0 * 0.3, t + Math.min(0.5, b.dur * 0.4));
+    const g = ctx.createGain();
+    env(g, t, 0.9, 0.03, Math.min(0.25, b.dur * 0.18), end);
+    o.connect(g).connect(bus);
+    o.start(t);
+    o.stop(end);
+  }
+  // Debris: sparse crackles scattered through the first part of the tail.
+  for (let i = 0; i < b.crackles; i++) {
+    const at = t + 0.05 + Math.pow(Math.random(), 1.6) * b.dur * 0.6;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 1200 + Math.random() * 3000;
+    f.Q.value = 2;
+    const g = ctx.createGain();
+    env(g, at, 0.25 + Math.random() * 0.35, 0.002, 0.012, at + 0.1);
+    src(ctx, white(ctx), at, at + 0.1)
+      .connect(f)
+      .connect(g)
+      .connect(bus);
+  }
+}
+
+/** A generated reverb tail: decaying stereo noise. */
+function makeReverb(ctx: BaseAudioContext, seconds: number): ConvolverNode {
+  const len = Math.floor(ctx.sampleRate * seconds);
+  const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+  }
+  const c = ctx.createConvolver();
+  c.buffer = ir;
+  return c;
+}
+
 function arp(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   out: AudioNode,
   t: number,
   notes: number[],
@@ -70,10 +248,8 @@ function arp(
 
 const VOICES: Record<SfxName, Voice> = {
   laser: (c, o, t) => tone(c, o, t, 'square', 1900, 260, 0.16, 0.05),
-  explode: (c, o, t) => {
-    noise(c, o, t, 0.5, 0.35, 3000, 120);
-    tone(c, o, t, 'triangle', 180, 40, 0.3, 0.15);
-  },
+  explode: (c, o, t) =>
+    blast(c, o, t, { dur: 0.9, gain: 0.07, thump: 110, bright: 3200, crackles: 5, wet: 0.25 }),
   boom: (c, o, t) => noise(c, o, t, 1.2, 0.5, 2000, 40),
   grab: (c, o, t) => {
     for (let i = 0; i < 6; i++) tone(c, o, t + i * 0.08, 'sine', 300 + i * 90, 500 + i * 90, 0.08, 0.06);
@@ -113,6 +289,27 @@ const VOICES: Record<SfxName, Voice> = {
   mine: (c, o, t) => tone(c, o, t, 'sine', 900, 900, 0.05, 0.02),
 };
 
+/** Render one sound offline (for `?debug` listening tests): returns the samples, mono. */
+export async function renderOffline(name: SfxName, seconds = 2.5): Promise<Float32Array> {
+  const ctx = new OfflineAudioContext(2, Math.ceil(44100 * seconds), 44100);
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14;
+  comp.ratio.value = 8;
+  const master = ctx.createGain();
+  master.gain.value = 0.7;
+  master.connect(comp).connect(ctx.destination);
+  const reverb = makeReverb(ctx, 1.6);
+  const wet = ctx.createGain();
+  wet.gain.value = 0.5;
+  reverb.connect(wet).connect(comp);
+  const prev = fx.reverb;
+  fx.reverb = reverb;
+  VOICES[name](ctx, master, 0.01);
+  fx.reverb = prev;
+  const buf = await ctx.startRendering();
+  return buf.getChannelData(0);
+}
+
 export class Sfx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -129,6 +326,11 @@ export class Sfx {
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.7;
       this.master.connect(comp).connect(this.ctx.destination);
+      const reverb = makeReverb(this.ctx, 1.6);
+      const wet = this.ctx.createGain();
+      wet.gain.value = 0.5;
+      reverb.connect(wet).connect(comp);
+      fx.reverb = reverb;
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
   }

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Sfx } from '../audio/sfx';
+import { renderOffline, Sfx } from '../audio/sfx';
 import { DIFFICULTIES, isDifficulty } from '../game/difficulty';
 import { Game } from '../game/Game';
 import { Terrain } from '../game/terrain';
@@ -74,7 +74,7 @@ export function App() {
 
     // `?debug` exposes the game for poking at from the console.
     if (new URLSearchParams(location.search).has('debug')) {
-      Object.assign(window, { skyguard: { game, view, renderer, terrain, debug } });
+      Object.assign(window, { skyguard: { game, view, renderer, terrain, debug, renderSfx: renderOffline } });
     }
 
     let raf = 0;
