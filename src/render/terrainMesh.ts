@@ -1,5 +1,5 @@
 /** Builds the terrain into chunk meshes (16 columns wide), decor voxels merged in. */
-import { NX, NZ, TV, Terrain, Z_BACK } from '../game/terrain';
+import { NX, NZ, TV, Terrain, Z_BACK, Z_FRONT } from '../game/terrain';
 import { hash } from '../game/world';
 import { crystalModel, PALETTE, treeModel } from './models';
 import { appendVoxels, hex, MeshBuilder, type MeshData } from './voxel';
@@ -151,6 +151,42 @@ export function buildChunk(t: Terrain, c: number): MeshData {
     const x = (d.i - i0) * TV + TV / 2 - (g.sx * size) / 2;
     const z = Z_BACK + d.k * TV + TV / 2 - (g.sz * size) / 2;
     appendVoxels(mb, g, PALETTE, size, [x, t.at(d.i, d.k) * TV, z], 0.06, Math.floor(d.seed) | 1);
+  }
+  return mb.build();
+}
+
+/** How far the sea reaches out from the front cliff (only the chase camera looks out over it). */
+const SEA_REACH = 480;
+const SEA_Y = -2.4 * TV;
+
+/** One chunk-wide strip of sea in front of the cliff, in the same local coords as a chunk. */
+export function buildSea(): MeshData {
+  const mb = new MeshBuilder();
+  const deep = hex('#2b4f8f').rgb;
+  const mid = hex('#335c9e').rgb;
+  const foam = hex('#7fa6dd').rgb;
+  const rows = SEA_REACH / TV;
+  for (let k = 0; k < rows; k++) {
+    const z0 = Z_FRONT + k * TV;
+    const z1 = z0 + TV;
+    for (let ci = 0; ci < CHUNK_COLS; ci++) {
+      const x0 = ci * TV;
+      const x1 = x0 + TV;
+      const r = hash(ci, k, 41);
+      // Pale surf along the foot of the cliff, then a gentle two-tone chop.
+      const rgb = k === 0 || (k === 1 && r < 0.5) ? foam : r < 0.5 ? deep : mid;
+      mb.quad(
+        [
+          [x0, SEA_Y, z0],
+          [x0, SEA_Y, z1],
+          [x1, SEA_Y, z1],
+          [x1, SEA_Y, z0],
+        ],
+        [0, 1, 0],
+        rgb,
+        0,
+      );
+    }
   }
   return mb.build();
 }

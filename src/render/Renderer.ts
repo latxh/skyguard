@@ -2,7 +2,7 @@
  * The renderer: draws a frame description into a low-resolution target (≈270 px tall), runs a
  * pixel-art post pass (outlines, glow, dither) and blows it up to the canvas with NEAREST filtering.
  */
-import { WORLD_W, deltaX } from '../game/world';
+import { deltaX } from '../game/world';
 import { BoxList, Program } from './gl';
 import { lookAt, model, multiply, perspective, type Mat4 } from './mat4';
 import {
@@ -33,16 +33,30 @@ export interface ModelDraw {
   tint?: [number, number, number, number];
 }
 
+/** Where the camera is this frame (world coords, x placed next to `Frame.camX`). */
+export interface Cam {
+  eye: [number, number, number];
+  target: [number, number, number];
+  fovY: number;
+  /** Planet curvature is centred on this x, dropping y by `curve` per unit² of distance. */
+  curveX: number;
+  curve: number;
+  /** 0 = side view, 1 = chase view (in between while the camera swings over). */
+  chase: number;
+  /** Sky scroll (parallax of the stars and planets). */
+  skyScroll: number;
+}
+
 export interface Frame {
+  /** Reference x: everything is placed the short way round from here. */
   camX: number;
-  camY: number;
+  cam: Cam;
   time: number;
   models: ModelDraw[];
   boxes: BoxList;
   glows: BoxList;
   shadows: BoxList;
   flash: [number, number, number, number];
-  shake: [number, number];
   danger: number;
   terrain: boolean;
 }
@@ -50,12 +64,16 @@ export interface Frame {
 /** Target height of the low-resolution image in pixels. */
 const TARGET_H = 270;
 export const FOV_Y = (38 * Math.PI) / 180;
-const EYE_UP = 36;
-const EYE_BACK = 205;
-const NEAR = 10;
+/** Side camera: height above and distance in front of the play plane. */
+export const EYE_UP = 36;
+export const EYE_BACK = 205;
+/** Planet curvature in the side view: drop in y per unit² of distance from the camera centre. */
+export const CURVE = 0.00055;
+const NEAR = 4;
 const FAR = 1000;
-/** Planet curvature: drop in y per unit² of distance from the camera centre. */
-const CURVE = 0.00055;
+/** Bounding sphere of a terrain chunk (relative to its centre column). */
+const CHUNK_C = [0, 40, -90];
+const CHUNK_R = 150;
 const SUN = (() => {
   const v = [-0.45, 0.75, 0.5];
   const l = Math.hypot(v[0], v[1], v[2]);
@@ -76,6 +94,7 @@ export class Renderer {
   scale = 1;
   private meshes = new Map<string, GpuMesh>();
   private chunks: GpuMesh[] = [];
+  private sea: GpuMesh | null = null;
   private mesh: Program;
   private box: Program;
   private glow: Program;
@@ -96,6 +115,8 @@ export class Renderer {
   private vp: Mat4 = new Float32Array(16);
   private eye = [0, 0, 0];
   private camX = 0;
+  private curveX = 0;
+  private curve = CURVE;
   private m = new Float32Array(16);
 
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -171,8 +192,9 @@ export class Renderer {
     this.meshes.set(name, { vao: this.meshVao(m), count: m.indices.length });
   }
 
-  setTerrain(chunks: MeshData[]): void {
+  setTerrain(chunks: MeshData[], sea: MeshData): void {
     this.chunks = chunks.map((m) => ({ vao: this.meshVao(m), count: m.indices.length }));
+    this.sea = { vao: this.meshVao(sea), count: sea.indices.length };
   }
 
   /** Match the canvas to the window and size the low-res targets. */
@@ -217,35 +239,38 @@ export class Renderer {
     return this.lw / this.lh;
   }
 
-  /** Half the visible width at the play plane (z = 0). */
+  /** Half the visible width at the play plane (z = 0) in the side view. */
   get viewHalf(): number {
     return Math.hypot(EYE_UP, EYE_BACK) * Math.tan(FOV_Y / 2) * this.aspect;
   }
 
   private camera(f: Frame): void {
+    const c = f.cam;
     this.camX = f.camX;
-    this.eye = [f.camX + f.shake[0], f.camY + EYE_UP + f.shake[1], EYE_BACK];
-    const view = lookAt(this.eye, [f.camX + f.shake[0] * 0.5, f.camY + f.shake[1] * 0.5, 0], [0, 1, 0]);
-    this.vp = multiply(perspective(FOV_Y, this.aspect, NEAR, FAR), view);
+    this.curveX = c.curveX;
+    this.curve = c.curve;
+    this.eye = c.eye;
+    const view = lookAt(c.eye, c.target, [0, 1, 0]);
+    this.vp = multiply(perspective(c.fovY, this.aspect, NEAR, FAR), view);
   }
 
   /** World point → low-res pixel (y down), or null when behind the camera. */
   project(x: number, y: number, z = 0): [number, number] | null {
-    const dx = deltaX(this.camX, x);
-    const wx = this.camX + dx;
-    const wy = y - dx * dx * CURVE;
+    const wx = this.camX + deltaX(this.camX, x);
+    const dc = wx - this.curveX;
+    const wy = y - dc * dc * this.curve;
     const m = this.vp;
     const cx = m[0] * wx + m[4] * wy + m[8] * z + m[12];
     const cy = m[1] * wx + m[5] * wy + m[9] * z + m[13];
     const cw = m[3] * wx + m[7] * wy + m[11] * z + m[15];
-    if (cw <= 0) return null;
+    if (cw <= 0.5) return null;
     return [((cx / cw) * 0.5 + 0.5) * this.lw, (1 - ((cy / cw) * 0.5 + 0.5)) * this.lh];
   }
 
   private litUniforms(p: Program, f: Frame): void {
     p.m4('uVP', this.vp)
-      .f('uCamX', this.camX)
-      .f('uCurve', CURVE)
+      .f('uCamX', this.curveX)
+      .f('uCurve', this.curve)
       .f('uSun', SUN[0], SUN[1], SUN[2])
       .f('uEye', this.eye[0], this.eye[1], this.eye[2])
       .f(
@@ -268,6 +293,52 @@ export class Renderer {
     gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0, list.count);
   }
 
+  /**
+   * Rough frustum test against the left/right/near/far planes of the current view-projection
+   * (top/bottom are skipped: the planet curvature bends geometry down after culling would run).
+   */
+  private sphereVisible(x: number, y: number, z: number, r: number): boolean {
+    const m = this.vp;
+    const dc = x - this.curveX;
+    y -= dc * dc * this.curve;
+    const row = (i: number) => [m[i], m[4 + i], m[8 + i], m[12 + i]];
+    const r0 = row(0);
+    const r2 = row(2);
+    const r3 = row(3);
+    for (const [q, sgn] of [
+      [r0, 1],
+      [r0, -1],
+      [r2, 1],
+      [r2, -1],
+    ] as const) {
+      const a = r3[0] + sgn * q[0];
+      const b = r3[1] + sgn * q[1];
+      const c = r3[2] + sgn * q[2];
+      const d = r3[3] + sgn * q[3];
+      if ((a * x + b * y + c * z + d) / Math.hypot(a, b, c) < -r) return false;
+    }
+    return true;
+  }
+
+  /** Sky horizon as a fraction of the screen height (0 = bottom). */
+  private horizon(f: Frame): number {
+    const c = f.cam;
+    // Side view: a point far behind the play plane.
+    const side = this.project(c.eye[0], 0, -3000);
+    let h = side ? 1 - side[1] / this.lh : 0.3;
+    if (c.chase > 0) {
+      // Chase view: where the line of sight grazes the curved ground ahead.
+      const fx = c.target[0] - c.eye[0];
+      const fz = c.target[2] - c.eye[2];
+      const l = Math.hypot(fx, fz) || 1;
+      const d = Math.min(900, Math.sqrt(Math.max(4, c.eye[1]) / Math.max(1e-5, c.curve)));
+      const p = this.project(c.eye[0] + (fx / l) * d, 0, c.eye[2] + (fz / l) * d);
+      const hc = p ? 1 - p[1] / this.lh : 0.4;
+      h = h + (hc - h) * c.chase;
+    }
+    return h;
+  }
+
   render(f: Frame): void {
     const gl = this.gl;
     if (!this.fboA) return;
@@ -283,12 +354,11 @@ export class Renderer {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.BLEND);
-    const hz = this.project(f.camX, 0, -3000);
     this.sky
       .use()
       .f('uRes', this.lw, this.lh)
-      .f('uHorizon', hz ? 1 - hz[1] / this.lh : 0.3)
-      .f('uScroll', ((f.camX % WORLD_W) / WORLD_W) * 2400)
+      .f('uHorizon', this.horizon(f))
+      .f('uScroll', f.cam.skyScroll)
       .f('uTime', f.time)
       .f('uDanger', f.danger);
     gl.bindVertexArray(this.emptyVao);
@@ -303,16 +373,19 @@ export class Renderer {
     this.mesh.use();
     this.litUniforms(this.mesh, f);
     if (f.terrain) {
-      const reach = this.viewHalf * 2.6 + CHUNK_W;
+      // The sea beyond the front cliff only shows from the chase camera.
+      const sea = f.cam.chase > 0.01 ? this.sea : null;
       for (let c = 0; c < CHUNKS; c++) {
-        const cx = c * CHUNK_W + CHUNK_W / 2;
-        const dx = deltaX(f.camX, cx);
-        if (Math.abs(dx) > reach) continue;
+        const cx = f.camX + deltaX(f.camX, c * CHUNK_W + CHUNK_W / 2);
         const ch = this.chunks[c];
-        if (!ch) continue;
-        this.mesh.m4('uModel', model(f.camX + dx - CHUNK_W / 2, 0, 0, 0, 0, 0, 1, this.m));
+        if (!ch || !this.sphereVisible(cx + CHUNK_C[0], CHUNK_C[1], CHUNK_C[2], CHUNK_R)) continue;
+        this.mesh.m4('uModel', model(cx - CHUNK_W / 2, 0, 0, 0, 0, 0, 1, this.m));
         gl.bindVertexArray(ch.vao);
         gl.drawElements(gl.TRIANGLES, ch.count, gl.UNSIGNED_INT, 0);
+        if (sea) {
+          gl.bindVertexArray(sea.vao);
+          gl.drawElements(gl.TRIANGLES, sea.count, gl.UNSIGNED_INT, 0);
+        }
       }
     }
     // Models.
@@ -338,13 +411,13 @@ export class Renderer {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.colorMask(true, true, true, false);
     gl.disable(gl.CULL_FACE);
-    this.shadow.use().m4('uVP', this.vp).f('uCamX', this.camX).f('uCurve', CURVE);
+    this.shadow.use().m4('uVP', this.vp).f('uCamX', this.curveX).f('uCurve', this.curve);
     this.drawBoxes(f.shadows, this.quadVao, this.quadInst, 6);
     gl.colorMask(true, true, true, true);
 
     // Additive glows (tractor beams).
     gl.blendFunc(gl.ONE, gl.ONE);
-    this.glow.use().m4('uVP', this.vp).f('uCamX', this.camX).f('uCurve', CURVE).f('uTime', f.time);
+    this.glow.use().m4('uVP', this.vp).f('uCamX', this.curveX).f('uCurve', this.curve).f('uTime', f.time);
     this.drawBoxes(f.glows, this.boxVao, this.boxInst, this.boxCount);
     gl.disable(gl.BLEND);
     gl.depthMask(true);

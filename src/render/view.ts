@@ -1,7 +1,7 @@
 /** Turns game state into a render Frame each tick, and owns the purely visual effects. */
 import type { Enemy, Game, GameEvent } from '../game/Game';
 import { NZ, TV, Z_BACK } from '../game/terrain';
-import { CEILING_Y, deltaX, wrapX } from '../game/world';
+import { CEILING_Y, clamp, deltaX, ease, wrapX } from '../game/world';
 import { textRows } from './font';
 import { BoxList } from './gl';
 import {
@@ -16,8 +16,17 @@ import {
   textModel,
 } from './models';
 import { Particles } from './particles';
-import type { Frame, ModelDraw, Renderer } from './Renderer';
-import { buildChunk, CHUNKS } from './terrainMesh';
+import {
+  CURVE,
+  EYE_BACK,
+  EYE_UP,
+  FOV_Y,
+  type Cam,
+  type Frame,
+  type ModelDraw,
+  type Renderer,
+} from './Renderer';
+import { buildChunk, buildSea, CHUNKS } from './terrainMesh';
 import { voxelMesh } from './voxel';
 import type { Terrain } from '../game/terrain';
 
@@ -42,6 +51,30 @@ export interface Popup {
 const SIZE = { ship: 1.15, enemy: 1.15, human: 0.78, logo: 2.3 };
 export const LOGO_TEXT = 'SKYGUARD';
 
+export type CameraMode = 'side' | 'chase';
+
+/** Side camera: the classic Defender view, looking at the play plane from the front. */
+const SIDE_Y = 58;
+/** Chase camera: sits behind the ship and a little to the sea side, looking down the lane. */
+const CHASE = {
+  back: 52,
+  /** Sideways offset (towards +z) while behind the ship, and how far out it swings on a reverse. */
+  side: 10,
+  swing: 62,
+  up: 13,
+  ahead: 120,
+  fovY: (60 * Math.PI) / 180,
+  curve: 0.00022,
+  /** Pulls back a little at speed (seconds of velocity). */
+  speedPull: 0.035,
+};
+/** The rules' "screen" in the chase view: from just behind the ship to about laser range ahead. */
+export const CHASE_VIEW_HALF = 190;
+export const CHASE_LEAD_FRAC = 0.95;
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
 export class View {
   readonly particles = new Particles();
   readonly popups: Popup[] = [];
@@ -53,6 +86,11 @@ export class View {
   private danger = 0;
   private trailT = 0;
   private camRef = 0;
+  /** Which camera the player picked, and the live camera state easing towards it. */
+  mode: CameraMode = 'side';
+  private chase = 0;
+  private camTurn = 1;
+  private followY = 60;
 
   constructor(
     r: Renderer,
@@ -68,7 +106,7 @@ export class View {
     r.addMesh('logo', voxelMesh(textModel(textRows(LOGO_TEXT), 3), P, SIZE.logo, true, 0.03));
     const chunks = [];
     for (let c = 0; c < CHUNKS; c++) chunks.push(buildChunk(terrain, c));
-    r.setTerrain(chunks);
+    r.setTerrain(chunks, buildSea());
   }
 
   handle(events: GameEvent[], game: Game): void {
@@ -176,7 +214,10 @@ export class View {
     const t = game.time;
     const camX = game.camX;
     const s = game.ship;
-    const near = (x: number, m = 60) => Math.abs(deltaX(camX, x)) < game.viewHalf * 1.3 + m;
+    const cam = this.camera(game, dt);
+    // The chase camera sees a long way down the lane; the GPU clips what's off to the sides.
+    const reach = cam.chase > 0 ? 950 : game.viewHalf * 1.3;
+    const near = (x: number, m = 60) => Math.abs(deltaX(camX, x)) < reach + m;
 
     // Title logo floats in front of the planet.
     if (game.phase === 'title') {
@@ -309,19 +350,77 @@ export class View {
     this.particles.write(this.boxes, camX);
     if (this.trailT > 0.02) this.trailT = 0;
 
-    const shakeA = this.shake;
     return {
       camX,
-      camY: 58,
+      cam,
       time: t,
       models,
       boxes: this.boxes,
       glows: this.glows,
       shadows: this.shadows,
       flash: this.flash,
-      shake: [(Math.random() - 0.5) * shakeA, (Math.random() - 0.5) * shakeA],
       danger: this.danger,
       terrain: !game.planetDestroyed,
+    };
+  }
+
+  /** Side view, chase view, or a swing between the two. */
+  private camera(game: Game, dt: number): Cam {
+    const s = game.ship;
+    const camX = game.camX;
+    const playing = game.phase !== 'title' && game.phase !== 'over';
+    const want = this.mode === 'chase' && playing ? 1 : 0;
+    this.chase += (want - this.chase) * ease(2.6, dt);
+    if (Math.abs(want - this.chase) < 0.002) this.chase = want;
+    // The chase camera swings round the sea side of the ship when it reverses, slower than the ship.
+    this.camTurn += (s.facing - this.camTurn) * ease(3.4, dt);
+    this.followY += (s.y - this.followY) * ease(4, dt);
+    const k = smooth(this.chase);
+
+    const sh = this.shake;
+    const jx = (Math.random() - 0.5) * sh;
+    const jy = (Math.random() - 0.5) * sh;
+    const side: Cam = {
+      eye: [camX + jx, SIDE_Y + EYE_UP + jy, EYE_BACK],
+      target: [camX + jx * 0.5, SIDE_Y + jy * 0.5, 0],
+      fovY: FOV_Y,
+      curveX: camX,
+      curve: CURVE,
+      chase: 0,
+      skyScroll: camX,
+    };
+    if (k === 0) return side;
+
+    const a = Math.acos(clamp(this.camTurn, -1, 1));
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const sx = camX + deltaX(camX, s.x);
+    const fy = this.followY;
+    // Ride a bit above the ship, drifting towards mid-sky so the whole altitude band stays in view.
+    const ey = fy + CHASE.up + (64 - fy) * 0.22;
+    const ty = fy + (64 - fy) * 0.3;
+    const ex = sx - ca * CHASE.back - s.vx * CHASE.speedPull;
+    const j = sh * 0.6;
+    const chase: Cam = {
+      eye: [ex + jx * 0.4, ey + jy * 0.6, CHASE.side + sa * CHASE.swing + j * (Math.random() - 0.5)],
+      target: [sx + ca * CHASE.ahead, ty, 0],
+      fovY: CHASE.fovY,
+      curveX: ex,
+      curve: CHASE.curve,
+      chase: 1,
+      skyScroll: (a / Math.PI) * 15000,
+    };
+    if (k === 1) return chase;
+    const mix3 = (p: number[], q: number[]) =>
+      [lerp(p[0], q[0], k), lerp(p[1], q[1], k), lerp(p[2], q[2], k)] as [number, number, number];
+    return {
+      eye: mix3(side.eye, chase.eye),
+      target: mix3(side.target, chase.target),
+      fovY: lerp(side.fovY, chase.fovY, k),
+      curveX: lerp(side.curveX, chase.curveX, k),
+      curve: lerp(side.curve, chase.curve, k),
+      chase: k,
+      skyScroll: lerp(side.skyScroll, chase.skyScroll, k),
     };
   }
 

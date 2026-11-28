@@ -85,7 +85,8 @@ export function drawHud(
   }
 
   drawScanner(ctx, g, terrain, W);
-  drawEdgeAlerts(ctx, g, r, W, H, t);
+  if (view.mode === 'chase') drawChaseAlerts(ctx, g, W, H, t);
+  else drawEdgeAlerts(ctx, g, r, W, H, t);
 
   // Score popups in the world.
   for (const p of view.popups) {
@@ -107,7 +108,7 @@ export function drawHud(
   }
   if (paused) {
     drawTextCentred(ctx, 'PAUSED', W / 2, Math.round(H * 0.45), INK, 2);
-    drawTextCentred(ctx, 'P TO RESUME   M SOUND', W / 2, Math.round(H * 0.45) + 20, DIM);
+    drawTextCentred(ctx, 'P TO RESUME   M SOUND   C CAMERA', W / 2, Math.round(H * 0.45) + 20, DIM);
   }
 }
 
@@ -124,7 +125,7 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
     'ARROWS OR WASD  FLY',
     'SPACE  FIRE',
     'X  SMART BOMB    H  HYPERSPACE',
-    'P  PAUSE    M  SOUND',
+    'C  CHASE CAM    P  PAUSE    M  SOUND',
   ];
   keys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 46 + i * 10, DIM));
   if (g.hiscore) drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}`, W / 2, 6, INK);
@@ -204,5 +205,31 @@ function drawEdgeAlerts(
       for (let i = 0; i < 4; i++) ctx.fillRect(3 + i, y - i, 1, i * 2 + 1);
       drawText(ctx, '!', 9, y - 3, RED, 1, null);
     }
+  }
+}
+
+/** Chase view: abductions out of sight get an arrow at the top (ahead) or bottom (behind). */
+function drawChaseAlerts(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number, t: number): void {
+  if (Math.floor(t * 4) % 2 || g.phase !== 'play') return;
+  let ahead = false;
+  let behind = false;
+  for (const e of g.enemies) {
+    if (e.kind !== 'lander' || (e.state !== 'lift' && e.state !== 'grab')) continue;
+    const dx = deltaX(g.camX, e.x);
+    if (Math.abs(dx) < g.viewHalf - 6) continue;
+    if (Math.sign(dx) === g.ship.facing) ahead = true;
+    else behind = true;
+  }
+  ctx.fillStyle = RED;
+  const cx = Math.round(W / 2);
+  if (ahead) {
+    const y = 40;
+    for (let i = 0; i < 4; i++) ctx.fillRect(cx - i, y + i, i * 2 + 1, 1);
+    drawText(ctx, '!', cx - 2, y + 6, RED, 1, null);
+  }
+  if (behind) {
+    const y = H - 8;
+    for (let i = 0; i < 4; i++) ctx.fillRect(cx - i, y - i, i * 2 + 1, 1);
+    drawText(ctx, 'BEHIND', cx - Math.round(textWidth('BEHIND') / 2), y - 14, RED, 1, null);
   }
 }

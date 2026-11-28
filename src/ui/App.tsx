@@ -3,11 +3,12 @@ import { Sfx } from '../audio/sfx';
 import { Game } from '../game/Game';
 import { Terrain } from '../game/terrain';
 import { Renderer } from '../render/Renderer';
-import { View } from '../render/view';
+import { CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode } from '../render/view';
 import { drawHud } from './hud';
-import { Keys } from './keys';
+import { chaseInput, Keys } from './keys';
 
 const HISCORE_KEY = 'skyguard.hiscore.v1';
+const CAMERA_KEY = 'skyguard.camera';
 
 /** Hosts the WebGL canvas + the pixel HUD overlay and runs the game loop. */
 export function App() {
@@ -35,6 +36,13 @@ export function App() {
     keys.onAny = () => sfx.unlock();
     const hctx = hud.getContext('2d')!;
     let paused = false;
+    view.mode = (localStorage.getItem(CAMERA_KEY) as CameraMode) === 'chase' ? 'chase' : 'side';
+    /** The rules' notion of "on screen" follows the camera. */
+    const syncView = () => {
+      const chase = view.mode === 'chase';
+      game.viewHalf = chase ? CHASE_VIEW_HALF : renderer.viewHalf;
+      game.leadFrac = chase ? CHASE_LEAD_FRAC : 0.42;
+    };
     /** `?debug`: freeze the simulation but keep rendering (for screenshots). */
     const debug = { freeze: false };
 
@@ -50,7 +58,7 @@ export function App() {
       hud.style.height = `${h}px`;
       hud.style.left = `${Math.floor((window.innerWidth * dpr - renderer.lw * renderer.scale) / 2) / dpr}px`;
       hud.style.top = `${Math.floor((window.innerHeight * dpr - renderer.lh * renderer.scale) / 2) / dpr}px`;
-      game.viewHalf = renderer.viewHalf;
+      syncView();
     };
     resize();
     window.addEventListener('resize', resize);
@@ -71,9 +79,20 @@ export function App() {
         sfx.muted = !sfx.muted;
         localStorage.setItem('skyguard.muted', sfx.muted ? '1' : '0');
       }
+      if (keys.take('camera')) {
+        view.mode = view.mode === 'chase' ? 'side' : 'chase';
+        localStorage.setItem(CAMERA_KEY, view.mode);
+        syncView();
+      }
       const running = !paused && !debug.freeze;
+      // Always drain the tap so a stale press can't flip the ship later.
+      const reverse = keys.take('left');
       if (running) {
-        game.update(dt, keys.read());
+        const raw = keys.read();
+        game.update(
+          dt,
+          view.mode === 'chase' && game.phase !== 'title' ? chaseInput(raw, game.ship, reverse) : raw,
+        );
         const events = game.takeEvents();
         view.handle(events, game);
         sfx.handle(events);

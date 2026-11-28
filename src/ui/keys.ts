@@ -1,7 +1,7 @@
 /** Keyboard state → game Input (held keys + one-frame presses). */
-import type { Input } from '../game/Game';
+import type { Input, Ship } from '../game/Game';
 
-const MAP: Record<string, keyof Input | 'pause' | 'mute'> = {
+const MAP: Record<string, keyof Input | 'pause' | 'mute' | 'camera'> = {
   ArrowUp: 'up',
   KeyW: 'up',
   ArrowDown: 'down',
@@ -23,6 +23,8 @@ const MAP: Record<string, keyof Input | 'pause' | 'mute'> = {
   KeyP: 'pause',
   Escape: 'pause',
   KeyM: 'mute',
+  KeyC: 'camera',
+  KeyV: 'camera',
 };
 
 export class Keys {
@@ -78,4 +80,15 @@ export class Keys {
     };
     return input;
   }
+}
+
+/**
+ * In the chase view left/right on screen aren't along the lane, so the controls go relative to
+ * the ship: right / D thrusts ahead, a tap of left / A turns round.
+ */
+export function chaseInput(input: Input, s: Pick<Ship, 'facing'>, reverse: boolean): Input {
+  const dir = reverse ? -s.facing : s.facing;
+  // One frame of thrust is what turns the ship; after that only "ahead" keeps it going.
+  const go = input.right || reverse;
+  return { ...input, left: go && dir < 0, right: go && dir > 0 };
 }
