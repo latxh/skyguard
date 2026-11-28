@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 — 2026-11-28
+
+- Enemy explosions sound like explosions: a crack, a closing noise body, a low rumble, a sub thump
+  and debris crackles, soft-clipped with a little reverb, slightly different every time.
+
 ## 0.3.0 — 2026-11-28
 
 - Camera views: C / V cycles the side view, a chase cam behind the ship and a cockpit view (with a
