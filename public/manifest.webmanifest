@@ -9,10 +9,7 @@
   "orientation": "landscape",
   "background_color": "#07031a",
   "theme_color": "#07031a",
-  "categories": [
-    "games",
-    "entertainment"
-  ],
+  "categories": ["games", "entertainment"],
   "icons": [
     {
       "src": "icon-192.png",
