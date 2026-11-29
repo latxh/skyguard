@@ -19,7 +19,6 @@ import {
   wormSegModel,
 } from './bossModels';
 import { CEILING_Y, clamp, deltaX, ease, wrapX } from '../game/world';
-import { textRows } from './font';
 import { BoxList } from './gl';
 import {
   baiterModel,
@@ -30,7 +29,6 @@ import {
   PAL,
   PALETTE,
   shipModel,
-  textModel,
 } from './models';
 import { Particles } from './particles';
 import {
@@ -79,8 +77,7 @@ export interface Popup {
 }
 
 /** Voxel sizes per model. */
-const SIZE = { ship: 1.15, enemy: 1.15, human: 0.78, logo: 2.3 };
-export const LOGO_TEXT = 'SKYGUARD';
+const SIZE = { ship: 1.15, enemy: 1.15, human: 0.78 };
 
 export type CameraMode = 'side' | 'chase' | 'first';
 export const CAMERA_MODES: CameraMode[] = ['side', 'chase', 'first'];
@@ -159,7 +156,6 @@ export class View {
     r.addMesh('bomber', voxelMesh(bomberModel(), P, SIZE.enemy));
     r.addMesh('baiter', voxelMesh(baiterModel(), P, SIZE.enemy));
     for (let v = 0; v < 4; v++) r.addMesh(`human${v}`, voxelMesh(humanModel(v), P, SIZE.human, false));
-    r.addMesh('logo', voxelMesh(textModel(textRows(LOGO_TEXT), 3), P, SIZE.logo, true, 0.03));
     this.useTheme(0);
   }
 
@@ -354,18 +350,6 @@ export class View {
     // The chase and cockpit cameras see a long way down the lane; the GPU clips what's off to the sides.
     const reach = cam.chase > 0 ? 950 : game.viewHalf * 1.3;
     const near = (x: number, m = 60) => Math.abs(deltaX(camX, x)) < reach + m;
-
-    // Title logo floats in front of the planet.
-    if (game.phase === 'title') {
-      models.push({
-        mesh: 'logo',
-        x: camX,
-        y: 84 + Math.sin(t * 1.3) * 2.5,
-        z: 40,
-        ry: Math.sin(t * 0.7) * 0.18,
-        rx: -0.12 + Math.sin(t * 0.9) * 0.05,
-      });
-    }
 
     // Ship.
     this.trailT += dt;

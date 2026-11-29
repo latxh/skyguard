@@ -338,3 +338,10 @@ if __name__ == '__main__':
         write_png(os.path.join(root, f'{name}.png'), W, H, px, scale=8)
         write_png(os.path.join(root, f'{name}-on-dark.png'), W, H, px, scale=8, bg=(7, 3, 26))
         print(name, W, H)
+        if name == 'logo':
+            # 1× copy cropped to the art, for the title screen (drawn at whole-number scales).
+            xs = [x for y in range(H) for x in range(W) if px[y][x][3]]
+            ys = [y for y in range(H) for x in range(W) if px[y][x][3]]
+            crop = [row[min(xs):max(xs) + 1] for row in px[min(ys):max(ys) + 1]]
+            ui = os.path.join(os.path.dirname(__file__), '..', 'src', 'ui', 'logo.png')
+            write_png(ui, len(crop[0]), len(crop), crop)
