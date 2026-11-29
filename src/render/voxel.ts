@@ -101,13 +101,29 @@ export interface MeshData {
   indices: Uint32Array;
 }
 
-/** Growable vertex/index arrays, shared by models and terrain chunks. */
+/** Growable vertex/index arrays, shared by models and terrain chunks (typed, so no big JS arrays). */
 export class MeshBuilder {
-  private v: number[] = [];
-  private i: number[] = [];
+  private v = new Float32Array(FLOATS_PER_VERTEX * 1024);
+  private i = new Uint32Array(1536);
+  private nv = 0;
+  private ni = 0;
 
   get vertexCount(): number {
-    return this.v.length / FLOATS_PER_VERTEX;
+    return this.nv / FLOATS_PER_VERTEX;
+  }
+
+  /** Room for `v` more vertex floats and `i` more indices. */
+  private reserve(v: number, i: number): void {
+    if (this.nv + v > this.v.length) {
+      const g = new Float32Array(Math.max(this.v.length * 2, this.nv + v));
+      g.set(this.v.subarray(0, this.nv));
+      this.v = g;
+    }
+    if (this.ni + i > this.i.length) {
+      const g = new Uint32Array(Math.max(this.i.length * 2, this.ni + i));
+      g.set(this.i.subarray(0, this.ni));
+      this.i = g;
+    }
   }
 
   /**
@@ -121,22 +137,48 @@ export class MeshBuilder {
     emissive: number,
     shade: number[] = [1, 1, 1, 1],
   ): void {
+    this.reserve(4 * FLOATS_PER_VERTEX, 6);
     const base = this.vertexCount;
+    const v = this.v;
+    let o = this.nv;
     for (let k = 0; k < 4; k++) {
       const p = corners[k];
       const s = emissive ? 1 : shade[k];
-      this.v.push(p[0], p[1], p[2], n[0], n[1], n[2], rgb[0] * s, rgb[1] * s, rgb[2] * s, emissive);
+      v[o++] = p[0];
+      v[o++] = p[1];
+      v[o++] = p[2];
+      v[o++] = n[0];
+      v[o++] = n[1];
+      v[o++] = n[2];
+      v[o++] = rgb[0] * s;
+      v[o++] = rgb[1] * s;
+      v[o++] = rgb[2] * s;
+      v[o++] = emissive;
     }
+    this.nv = o;
     // Flip the diagonal so AO interpolates without the classic anisotropy artefact.
+    const ix = this.i;
+    const j = this.ni;
     if (shade[0] + shade[2] < shade[1] + shade[3]) {
-      this.i.push(base + 1, base + 2, base + 3, base + 1, base + 3, base);
+      ix[j] = base + 1;
+      ix[j + 1] = base + 2;
+      ix[j + 2] = base + 3;
+      ix[j + 3] = base + 1;
+      ix[j + 4] = base + 3;
+      ix[j + 5] = base;
     } else {
-      this.i.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      ix[j] = base;
+      ix[j + 1] = base + 1;
+      ix[j + 2] = base + 2;
+      ix[j + 3] = base;
+      ix[j + 4] = base + 2;
+      ix[j + 5] = base + 3;
     }
+    this.ni = j + 6;
   }
 
   build(): MeshData {
-    return { vertices: new Float32Array(this.v), indices: new Uint32Array(this.i) };
+    return { vertices: this.v.slice(0, this.nv), indices: this.i.slice(0, this.ni) };
   }
 }
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.7 — 2026-11-28
+
+Performance (measured in headless Chrome's software renderer: side view 30 → 22 ms a frame, chase
+and cockpit views 51 → 32 ms; at 2× pixel density 35 → 25 and 60 → 34 ms):
+
+- The sea in the chase and cockpit views is a few flat quads per chunk with its cell colours made in
+  a shader, instead of 5,120 triangles per chunk — about half the triangles in those views.
+- The game canvas is now the low-res image itself, blown up by the page (like the HUD), instead of
+  a full-screen buffer filled and blitted every frame. Less GPU work and memory on high-DPI screens.
+- No more freeze the first time you reach a planet (or the title tour shows one): the other
+  planets are built a couple of milliseconds a frame in the background, the next one first.
+- Terrain chunks off screen are culled with their real bounds (about 20% fewer drawn).
+- Smaller things: mesh building writes typed arrays directly, instance buffers are reused, and the
+  game loop no longer reads localStorage every frame.
+
 ## 0.6.6 — 2026-11-28
 
 - The moon, gas giant, sun, stars, aurora and nebula no longer jump when you fly all the way round

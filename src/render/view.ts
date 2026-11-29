@@ -42,7 +42,7 @@ import {
   type ModelDraw,
   type Renderer,
 } from './Renderer';
-import { buildChunk, buildSea, CHUNKS } from './terrainMesh';
+import { buildChunk, CHUNKS } from './terrainMesh';
 import { THEMES } from './themes';
 import { voxelMesh } from './voxel';
 
@@ -113,6 +113,9 @@ const FIRST = {
 export const CHASE_VIEW_HALF = 190;
 export const CHASE_LEAD_FRAC = 0.95;
 
+/** Per-frame time spent building planets ahead of time (at least one step a frame). */
+const PREBUILD_MS = 2;
+
 export class View {
   readonly particles = new Particles();
   readonly popups: Popup[] = [];
@@ -136,10 +139,14 @@ export class View {
    */
   private skyX = 0;
   private skyCamX: number | null = null;
-  /** The planet on show, and every planet's landscape built so far. */
+  /** The planet on show. */
   theme = -1;
   terrain!: Terrain;
-  private terrains = new Map<number, Terrain>();
+  /**
+   * Every planet's landscape, built a slice at a time in the background (heights, then one mesh
+   * chunk per step, uploaded as it's made) so arriving on a new planet doesn't freeze the game.
+   */
+  private builds = new Map<number, { t: Terrain; next: number }>();
   private joints: { x: number; y: number }[] = [];
 
   constructor(private readonly r: Renderer) {
@@ -169,21 +176,45 @@ export class View {
     this.useTheme(0);
   }
 
-  /** Show a planet: build its landscape the first time, then just switch to it. */
+  /** Show a planet; normally it's been built ahead of time, otherwise this finishes it now. */
   useTheme(i: number): void {
     if (i === this.theme) return;
-    const th = THEMES[i];
-    let t = this.terrains.get(i);
-    if (!t) {
-      t = new Terrain(th.seed, th.terrain);
-      this.terrains.set(i, t);
-      const chunks = [];
-      for (let c = 0; c < CHUNKS; c++) chunks.push(buildChunk(t, c, th));
-      this.r.addTerrain(i, chunks, buildSea(th));
-    }
-    this.terrain = t;
+    this.build(i, Infinity);
+    this.terrain = this.builds.get(i)!.t;
     this.theme = i;
     this.r.useTheme(i);
+  }
+
+  /** Whether planet `i`'s landscape is fully built and uploaded. */
+  isBuilt(i: number): boolean {
+    const b = this.builds.get(i);
+    return !!b && b.next >= CHUNKS;
+  }
+
+  /** Carry on building planet `i` until `until` (performance.now() ms); true once it's done. */
+  private build(i: number, until: number): boolean {
+    const th = THEMES[i];
+    let b = this.builds.get(i);
+    if (!b) this.builds.set(i, (b = { t: new Terrain(th.seed, th.terrain, true), next: 0 }));
+    while (b.next < CHUNKS) {
+      if (performance.now() > until) return false;
+      if (!b.t.step()) continue;
+      this.r.addTerrainChunk(i, b.next, buildChunk(b.t, b.next, th));
+      b.next++;
+    }
+    return true;
+  }
+
+  /**
+   * A couple of milliseconds a frame towards the planets not built yet, the next one first (the
+   * next stop on the title tour, or the next sector).
+   */
+  private prebuild(): void {
+    const until = performance.now() + PREBUILD_MS;
+    for (let k = 1; k < THEMES.length; k++) {
+      const i = (Math.max(0, this.theme) + k) % THEMES.length;
+      if (!this.isBuilt(i) && !this.build(i, until)) return;
+    }
   }
 
   handle(events: GameEvent[], game: Game): void {
@@ -342,6 +373,7 @@ export class View {
         this.flash = [f[0], f[1], f[2], 0.8];
       }
     }
+    this.prebuild();
     this.camRef = game.camX;
     this.particles.update(dt);
     this.boxes.clear();

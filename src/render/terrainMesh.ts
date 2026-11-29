@@ -144,37 +144,34 @@ export function buildChunk(t: Terrain, c: number, theme: Theme): MeshData {
 }
 
 /** How far the sea reaches out from the front cliff (only the chase camera looks out over it). */
-const SEA_REACH = 480;
+export const SEA_REACH = 480;
 const SEA_Y = -2.4 * TV;
+/** Quads across a chunk: enough vertices for the planet curvature to bend the sea smoothly. */
+const SEA_STRIPS = 4;
 
-/** One chunk-wide strip of sea in front of the cliff, in the same local coords as a chunk. */
-export function buildSea(theme: Theme): MeshData {
+/**
+ * One chunk-wide strip of sea in front of the cliff, in the same local coords as a chunk. The
+ * cells' colours come from the sea shader (SEA_FS), so this is just a few flat quads.
+ */
+export function buildSea(): MeshData {
   const mb = new MeshBuilder();
-  const { deep, mid, foam, glow, foamGlow } = theme.sea;
-  const rows = SEA_REACH / TV;
-  for (let k = 0; k < rows; k++) {
-    const z0 = Z_FRONT + k * TV;
-    const z1 = z0 + TV;
-    for (let ci = 0; ci < CHUNK_COLS; ci++) {
-      const x0 = ci * TV;
-      const x1 = x0 + TV;
-      const r = hash(ci, k, 41);
-      // Pale surf along the foot of the cliff, then a gentle two-tone chop.
-      const isFoam = k === 0 || (k === 1 && r < 0.5) || (foamGlow && !glow && r > 0.985);
-      const rgb = isFoam ? foam : r < 0.5 ? deep : mid;
-      const em = glow || (isFoam && foamGlow) ? 1 : 0;
-      mb.quad(
-        [
-          [x0, SEA_Y, z0],
-          [x0, SEA_Y, z1],
-          [x1, SEA_Y, z1],
-          [x1, SEA_Y, z0],
-        ],
-        [0, 1, 0],
-        glow && !isFoam ? mul(rgb, 0.8 + 0.25 * hash(ci, k, 9)) : rgb,
-        em,
-      );
-    }
+  const w = CHUNK_W / SEA_STRIPS;
+  const z0 = Z_FRONT;
+  const z1 = Z_FRONT + SEA_REACH;
+  for (let s = 0; s < SEA_STRIPS; s++) {
+    const x0 = s * w;
+    const x1 = x0 + w;
+    mb.quad(
+      [
+        [x0, SEA_Y, z0],
+        [x0, SEA_Y, z1],
+        [x1, SEA_Y, z1],
+        [x1, SEA_Y, z0],
+      ],
+      [0, 1, 0],
+      [1, 1, 1],
+      0,
+    );
   }
   return mb.build();
 }

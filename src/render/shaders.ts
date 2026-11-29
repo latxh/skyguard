@@ -15,7 +15,7 @@ in vec3 vN;
 in vec4 vC;
 in vec3 vW;
 out vec4 outColor;
-vec3 shade() {
+vec3 shadeC(vec4 vC) {
   vec3 n = normalize(vN);
   float dif = max(dot(n, uSun), 0.0);
   float hemi = 0.5 + 0.5 * n.y;
@@ -26,6 +26,9 @@ vec3 shade() {
   float dist = length(vW - uEye);
   float f = 1.0 - exp(-max(dist - uFogStart, 0.0) * uFogDensity);
   return mix(col, uFogCol, clamp(f, 0.0, 0.88) * (1.0 - vC.a * 0.6));
+}
+vec3 shade() {
+  return shadeC(vC);
 }
 `;
 
@@ -63,6 +66,61 @@ precision highp float;
 ${LIT}
 void main() {
   outColor = vec4(shade(), vC.a);
+}`;
+
+/**
+ * The sea in front of the cliff (chase and cockpit views): a few flat quads per chunk, with the
+ * per-cell colours (surf, two-tone chop, glow) worked out here instead of one quad per cell.
+ */
+export const SEA_VS = /* glsl */ `#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+uniform mat4 uModel;
+uniform mat4 uVP;
+${CURVE}
+out vec3 vN;
+out vec4 vC;
+out vec3 vW;
+out vec2 vL;
+void main() {
+  vec3 w = bend((uModel * vec4(aPos, 1.0)).xyz);
+  vW = w;
+  vN = aNormal;
+  vC = aColor;
+  vL = aPos.xz;
+  gl_Position = uVP * vec4(w, 1.0);
+}`;
+
+export const SEA_FS = /* glsl */ `#version 300 es
+precision highp float;
+${LIT}
+in vec2 vL;
+uniform vec3 uDeep;
+uniform vec3 uMid;
+uniform vec3 uFoam;
+uniform float uGlow;
+uniform float uFoamGlow;
+uniform float uCell;
+uniform float uCols;
+uniform float uFront;
+float cellHash(vec2 c, float salt) {
+  vec3 p = fract(vec3(c, salt) * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+void main() {
+  // Cell column within the chunk and row out from the cliff (clamped against edge rounding).
+  vec2 c = vec2(clamp(floor(vL.x / uCell), 0.0, uCols - 1.0), max(floor((vL.y - uFront) / uCell), 0.0));
+  float r = cellHash(c, 41.0);
+  bool glow = uGlow > 0.5;
+  bool foamGlow = uFoamGlow > 0.5;
+  bool foam = c.y < 0.5 || (c.y < 1.5 && r < 0.5) || (foamGlow && !glow && r > 0.985);
+  vec3 rgb = foam ? uFoam : r < 0.5 ? uDeep : uMid;
+  if (glow && !foam) rgb *= 0.8 + 0.25 * cellHash(c, 9.0);
+  float em = glow || (foam && foamGlow) ? 1.0 : 0.0;
+  vec4 col = vec4(rgb, em);
+  outColor = vec4(shadeC(col), em);
 }`;
 
 /** Instanced axis-aligned boxes: particles, lasers, bullets, mines, beams. */

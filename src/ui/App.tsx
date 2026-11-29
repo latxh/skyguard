@@ -40,6 +40,8 @@ export function App() {
     }
     const savedDifficulty = localStorage.getItem(DIFFICULTY_KEY);
     if (isDifficulty(savedDifficulty)) game.difficulty = savedDifficulty;
+    /** What's in localStorage, so the loop doesn't read it back every frame. */
+    let savedDiff: string | null = savedDifficulty;
     const sfx = new Sfx();
     sfx.muted = localStorage.getItem('skyguard.muted') === '1';
     const keys = new Keys();
@@ -151,13 +153,18 @@ export function App() {
       renderer.resize(window.innerWidth, window.innerHeight, dpr);
       hud.width = renderer.lw;
       hud.height = renderer.lh;
-      // Line the overlay up with the blown-up image (it overshoots the window by < 1 pixel block).
+      // Both canvases are low-res; the page blows them up by a whole number of device pixels,
+      // centred (the image overshoots the window by < 1 pixel block).
       const w = (renderer.lw * renderer.scale) / dpr;
       const h = (renderer.lh * renderer.scale) / dpr;
-      hud.style.width = `${w}px`;
-      hud.style.height = `${h}px`;
-      hud.style.left = `${Math.floor((window.innerWidth * dpr - renderer.lw * renderer.scale) / 2) / dpr}px`;
-      hud.style.top = `${Math.floor((window.innerHeight * dpr - renderer.lh * renderer.scale) / 2) / dpr}px`;
+      const left = Math.floor((window.innerWidth * dpr - renderer.lw * renderer.scale) / 2) / dpr;
+      const top = Math.floor((window.innerHeight * dpr - renderer.lh * renderer.scale) / 2) / dpr;
+      for (const c of [canvas, hud]) {
+        c.style.width = `${w}px`;
+        c.style.height = `${h}px`;
+        c.style.left = `${left}px`;
+        c.style.top = `${top}px`;
+      }
       // One HUD pixel in CSS px, and the notch insets in HUD pixels.
       const hudPx = renderer.scale / dpr;
       stage.style.setProperty('--hud-px', `${hudPx}px`);
@@ -216,7 +223,8 @@ export function App() {
           game.hiscore = game.score;
           localStorage.setItem(`${HISCORE_KEY}.${game.difficulty}`, String(game.hiscore));
         }
-        if (localStorage.getItem(DIFFICULTY_KEY) !== game.difficulty) {
+        if (savedDiff !== game.difficulty) {
+          savedDiff = game.difficulty;
           localStorage.setItem(DIFFICULTY_KEY, game.difficulty);
         }
       } else {

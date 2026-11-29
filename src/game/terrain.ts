@@ -49,22 +49,42 @@ export class Terrain {
   readonly skyline: Float32Array;
   readonly decor: Decor[] = [];
 
+  /** Rows computed so far (see `step`); the terrain is usable once `done`. */
+  private rows = 0;
+  done = false;
+
+  /**
+   * `lazy`: compute nothing yet, and let the caller spread the work over frames with `step`
+   * (the renderer builds the next planet in the background this way).
+   */
   constructor(
     readonly seed = 7,
     readonly style: TerrainStyle = DEFAULT_STYLE,
+    lazy = false,
   ) {
     this.h = new Int16Array(NX * NZ);
     this.skyline = new Float32Array(NX);
-    for (let k = 0; k < NZ; k++) {
+    if (!lazy) while (!this.done) this.step(NZ);
+  }
+
+  /** Compute up to `rows` more rows of heights (then the skyline and scenery); true when done. */
+  step(rows = 8): boolean {
+    if (this.done) return true;
+    const end = Math.min(NZ, this.rows + rows);
+    for (let k = this.rows; k < end; k++) {
       const z = Z_BACK + (k + 0.5) * TV;
       for (let i = 0; i < NX; i++) this.h[k * NX + i] = this.compute(i, k, z);
     }
+    this.rows = end;
+    if (end < NZ) return false;
     for (let i = 0; i < NX; i++) {
       let m = 0;
       for (let k = 0; k < NZ; k++) m = Math.max(m, this.h[k * NX + i]);
       this.skyline[i] = m * TV;
     }
     this.placeDecor();
+    this.done = true;
+    return true;
   }
 
   /** Height in voxels; column i wraps round the ring, rows outside the field are 0. */

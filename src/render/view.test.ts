@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Game } from '../game/Game';
+import { Terrain } from '../game/terrain';
 import { rng, wrapX, WORLD_W } from '../game/world';
+import { THEMES } from './themes';
 import type { Renderer } from './Renderer';
 import { View } from './view';
 
@@ -22,5 +24,33 @@ describe('sky scroll', () => {
         last = now;
       }
     }
+  });
+});
+
+describe('planet building', () => {
+  it('builds a terrain in steps exactly as in one go', () => {
+    const th = THEMES[3];
+    const eager = new Terrain(th.seed, th.terrain);
+    const lazy = new Terrain(th.seed, th.terrain, true);
+    let steps = 0;
+    while (!lazy.step()) steps++;
+    expect(steps).toBeGreaterThan(3);
+    expect(lazy.h).toEqual(eager.h);
+    expect(lazy.skyline).toEqual(eager.skyline);
+    expect(lazy.decor).toEqual(eager.decor);
+  });
+
+  it('builds the other planets in the background, a little each frame', () => {
+    const view = new View(noop);
+    const game = new Game(rng(1));
+    expect(view.isBuilt(0)).toBe(true);
+    expect(view.isBuilt(1)).toBe(false);
+    let frames = 0;
+    while (!THEMES.every((_, i) => view.isBuilt(i)) && frames < 2000) {
+      view.frame(game, 1 / 60);
+      frames++;
+    }
+    expect(frames).toBeGreaterThan(1);
+    expect(frames).toBeLessThan(2000);
   });
 });

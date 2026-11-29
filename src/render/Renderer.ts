@@ -13,11 +13,14 @@ import {
   MESH_FS,
   MESH_VS,
   POST_FS,
+  SEA_FS,
+  SEA_VS,
   SHADOW_FS,
   SHADOW_VS,
   SKY_FS,
 } from './shaders';
-import { CHUNK_W, CHUNKS } from './terrainMesh';
+import { Z_FRONT } from '../game/terrain';
+import { buildSea, CHUNK_COLS, CHUNK_W, CHUNKS } from './terrainMesh';
 import { THEMES, type Theme } from './themes';
 import { FLOATS_PER_VERTEX, type MeshData, VoxelGrid, voxelMesh, hex } from './voxel';
 
@@ -72,9 +75,8 @@ export const EYE_BACK = 205;
 export const CURVE = 0.00055;
 const NEAR = 4;
 const FAR = 1000;
-/** Bounding sphere of a terrain chunk (relative to its centre column). */
-const CHUNK_C = [0, 40, -90];
-const CHUNK_R = 150;
+/** Slack on culling boxes: the curvature bends edges between the corners we test. */
+const CULL_PAD = 3;
 const SUN = (() => {
   const v = [-0.45, 0.75, 0.5];
   const l = Math.hypot(v[0], v[1], v[2]);
@@ -84,6 +86,21 @@ const SUN = (() => {
 interface GpuMesh {
   vao: WebGLVertexArrayObject;
   count: number;
+  /** Local bounds: min x, y, z, max x, y, z. */
+  box: number[];
+}
+
+/** Axis-aligned bounds of a mesh's vertices. */
+function bounds(m: MeshData): number[] {
+  const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const v = m.vertices;
+  for (let o = 0; o < v.length; o += FLOATS_PER_VERTEX) {
+    for (let k = 0; k < 3; k++) {
+      if (v[o + k] < b[k]) b[k] = v[o + k];
+      if (v[o + k] > b[k + 3]) b[k + 3] = v[o + k];
+    }
+  }
+  return b;
 }
 
 export class Renderer {
@@ -93,10 +110,11 @@ export class Renderer {
   lh = 1;
   scale = 1;
   private meshes = new Map<string, GpuMesh>();
-  private chunks: GpuMesh[] = [];
-  private sea: GpuMesh | null = null;
-  /** Uploaded terrain per planet (built on first visit, kept after). */
-  private terrainSets = new Map<number, { chunks: GpuMesh[]; sea: GpuMesh }>();
+  private chunks: (GpuMesh | undefined)[] = [];
+  /** One strip of sea, drawn in front of every visible chunk; colours come from the theme. */
+  private sea: GpuMesh;
+  /** Uploaded terrain per planet, chunk by chunk (built ahead of time, kept after). */
+  private terrainSets = new Map<number, (GpuMesh | undefined)[]>();
   theme: Theme = THEMES[0];
   private mesh: Program;
   private box: Program;
@@ -104,17 +122,21 @@ export class Renderer {
   private shadow: Program;
   private sky: Program;
   private post: Program;
+  private seaProg: Program;
   private boxVao: WebGLVertexArrayObject;
   private boxInst: WebGLBuffer;
   private boxCount: number;
   private quadVao: WebGLVertexArrayObject;
   private quadInst: WebGLBuffer;
+  /** Bytes allocated in each instance buffer (grown, never shrunk; filled with bufferSubData). */
+  private instCap = new Map<WebGLBuffer, number>();
+  /** Chunk positions drawn this frame (the sea pass reuses them). */
+  private drawn: number[] = [];
+  private corners = new Float32Array(32);
   private emptyVao: WebGLVertexArrayObject;
   private fboA: WebGLFramebuffer | null = null;
-  private fboB: WebGLFramebuffer | null = null;
   private colA: WebGLTexture | null = null;
   private depA: WebGLTexture | null = null;
-  private colB: WebGLTexture | null = null;
   private vp: Mat4 = new Float32Array(16);
   private eye = [0, 0, 0];
   private camX = 0;
@@ -137,6 +159,9 @@ export class Renderer {
     this.shadow = new Program(gl, SHADOW_VS, SHADOW_FS, 'shadow');
     this.sky = new Program(gl, FULLSCREEN_VS, SKY_FS, 'sky');
     this.post = new Program(gl, FULLSCREEN_VS, POST_FS, 'post');
+    this.seaProg = new Program(gl, SEA_VS, SEA_FS, 'sea');
+    const sea = buildSea();
+    this.sea = { vao: this.meshVao(sea), count: sea.indices.length, box: bounds(sea) };
 
     // Unit cube for instanced boxes.
     const cube = voxelMesh(new VoxelGrid(1, 1, 1).set(0, 0, 0, 1), [hex('#000'), hex('#fff')], 1, true, 0);
@@ -192,28 +217,19 @@ export class Renderer {
   }
 
   addMesh(name: string, m: MeshData): void {
-    this.meshes.set(name, { vao: this.meshVao(m), count: m.indices.length });
+    this.meshes.set(name, { vao: this.meshVao(m), count: m.indices.length, box: bounds(m) });
   }
 
-  /** Upload a planet's terrain (once) under an id. */
-  addTerrain(id: number, chunks: MeshData[], sea: MeshData): void {
-    this.terrainSets.set(id, {
-      chunks: chunks.map((m) => ({ vao: this.meshVao(m), count: m.indices.length })),
-      sea: { vao: this.meshVao(sea), count: sea.indices.length },
-    });
-  }
-
-  hasTerrain(id: number): boolean {
-    return this.terrainSets.has(id);
+  /** Upload one chunk of a planet's terrain. */
+  addTerrainChunk(id: number, c: number, m: MeshData): void {
+    let set = this.terrainSets.get(id);
+    if (!set) this.terrainSets.set(id, (set = []));
+    set[c] = { vao: this.meshVao(m), count: m.indices.length, box: bounds(m) };
   }
 
   /** Switch to a planet: its terrain, sky, light and fog. */
   useTheme(id: number): void {
-    const set = this.terrainSets.get(id);
-    if (set) {
-      this.chunks = set.chunks;
-      this.sea = set.sea;
-    }
+    this.chunks = this.terrainSets.get(id) ?? [];
     this.theme = THEMES[id];
   }
 
@@ -222,16 +238,18 @@ export class Renderer {
     const gl = this.gl;
     const w = Math.max(1, Math.round(cssW * dpr));
     const h = Math.max(1, Math.round(cssH * dpr));
-    this.canvas.width = w;
-    this.canvas.height = h;
     this.scale = Math.max(1, Math.round(h / TARGET_H));
     const lw = Math.ceil(w / this.scale);
     const lh = Math.ceil(h / this.scale);
+    // The canvas itself is low-res: the page blows it up (CSS, image-rendering: pixelated), so
+    // there's no full-screen buffer to fill and blit every frame.
+    if (this.canvas.width !== lw) this.canvas.width = lw;
+    if (this.canvas.height !== lh) this.canvas.height = lh;
     if (lw === this.lw && lh === this.lh && this.fboA) return;
     this.lw = lw;
     this.lh = lh;
-    for (const t of [this.colA, this.depA, this.colB]) if (t) gl.deleteTexture(t);
-    for (const f of [this.fboA, this.fboB]) if (f) gl.deleteFramebuffer(f);
+    for (const t of [this.colA, this.depA]) if (t) gl.deleteTexture(t);
+    if (this.fboA) gl.deleteFramebuffer(this.fboA);
     const tex = (internal: number, format: number, type: number) => {
       const t = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -244,14 +262,10 @@ export class Renderer {
     };
     this.colA = tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
     this.depA = tex(gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT);
-    this.colB = tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
     this.fboA = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboA);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colA, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.depA, 0);
-    this.fboB = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboB);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colB, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -313,36 +327,56 @@ export class Renderer {
     if (!list.count) return;
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, list.data.subarray(0, list.count * 10), gl.DYNAMIC_DRAW);
+    const bytes = list.count * 40;
+    if ((this.instCap.get(buf) ?? 0) < bytes) {
+      const cap = Math.max(bytes, list.data.byteLength);
+      gl.bufferData(gl.ARRAY_BUFFER, cap, gl.DYNAMIC_DRAW);
+      this.instCap.set(buf, cap);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, list.data, 0, list.count * 10);
     gl.bindVertexArray(vao);
     gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0, list.count);
   }
 
   /**
-   * Rough frustum test against the left/right/near/far planes of the current view-projection
-   * (top/bottom are skipped: the planet curvature bends geometry down after culling would run).
+   * Frustum test for a box placed at world x `ox` (its local bounds `b`): bend its 8 corners with
+   * the planet curvature, then reject it if they all lie outside the left, right, near or far
+   * plane. (Top and bottom are skipped: between the corners the curved ground bulges above the
+   * straight edge, so a box whose corners are all below the screen can still show.)
    */
-  private sphereVisible(x: number, y: number, z: number, r: number): boolean {
+  private boxVisible(ox: number, b: number[]): boolean {
     const m = this.vp;
-    const dc = x - this.curveX;
-    y -= dc * dc * this.curve;
-    const row = (i: number) => [m[i], m[4 + i], m[8 + i], m[12 + i]];
-    const r0 = row(0);
-    const r2 = row(2);
-    const r3 = row(3);
-    for (const [q, sgn] of [
-      [r0, 1],
-      [r0, -1],
-      [r2, 1],
-      [r2, -1],
-    ] as const) {
-      const a = r3[0] + sgn * q[0];
-      const b = r3[1] + sgn * q[1];
-      const c = r3[2] + sgn * q[2];
-      const d = r3[3] + sgn * q[3];
-      if ((a * x + b * y + c * z + d) / Math.hypot(a, b, c) < -r) return false;
+    const p = this.corners;
+    let n = 0;
+    for (let ix = 0; ix < 2; ix++) {
+      const x = ox + (ix ? b[3] + CULL_PAD : b[0] - CULL_PAD);
+      const dc = x - this.curveX;
+      const drop = dc * dc * this.curve;
+      for (let iy = 0; iy < 2; iy++) {
+        const y = (iy ? b[4] + CULL_PAD : b[1] - CULL_PAD) - drop;
+        for (let iz = 0; iz < 2; iz++) {
+          const z = iz ? b[5] + CULL_PAD : b[2] - CULL_PAD;
+          p[n++] = m[0] * x + m[4] * y + m[8] * z + m[12];
+          p[n++] = m[2] * x + m[6] * y + m[10] * z + m[14];
+          p[n++] = m[3] * x + m[7] * y + m[11] * z + m[15];
+          n++;
+        }
+      }
     }
-    return true;
+    let left = true;
+    let right = true;
+    let near = true;
+    let far = true;
+    for (let o = 0; o < 32; o += 4) {
+      const cx = p[o];
+      const cz = p[o + 1];
+      const cw = p[o + 2];
+      if (cx >= -cw) left = false;
+      if (cx <= cw) right = false;
+      if (cz >= -cw) near = false;
+      if (cz <= cw) far = false;
+    }
+    return !(left || right || near || far);
   }
 
   /** Sky horizon as a fraction of the screen height (0 = bottom). */
@@ -404,24 +438,45 @@ export class Renderer {
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
 
-    // Terrain chunks near the camera (mountains at the back reach about twice as wide).
+    // Terrain chunks in view.
     this.mesh.use();
     this.litUniforms(this.mesh, f);
+    // The sea beyond the front cliff only shows from the chase and cockpit cameras.
+    const withSea = f.cam.chase > 0.01;
+    const drawn = this.drawn;
+    drawn.length = 0;
     if (f.terrain) {
-      // The sea beyond the front cliff only shows from the chase camera.
-      const sea = f.cam.chase > 0.01 ? this.sea : null;
       for (let c = 0; c < CHUNKS; c++) {
-        const cx = f.camX + deltaX(f.camX, c * CHUNK_W + CHUNK_W / 2);
+        const x0 = f.camX + deltaX(f.camX, c * CHUNK_W + CHUNK_W / 2) - CHUNK_W / 2;
         const ch = this.chunks[c];
-        if (!ch || !this.sphereVisible(cx + CHUNK_C[0], CHUNK_C[1], CHUNK_C[2], CHUNK_R)) continue;
-        this.mesh.m4('uModel', model(cx - CHUNK_W / 2, 0, 0, 0, 0, 0, 1, this.m));
+        if (!ch) continue;
+        const showChunk = this.boxVisible(x0, ch.box);
+        const showSea = withSea && this.boxVisible(x0, this.sea.box);
+        if (showSea) drawn.push(x0);
+        if (!showChunk) continue;
+        this.mesh.m4('uModel', model(x0, 0, 0, 0, 0, 0, 1, this.m));
         gl.bindVertexArray(ch.vao);
         gl.drawElements(gl.TRIANGLES, ch.count, gl.UNSIGNED_INT, 0);
-        if (sea) {
-          gl.bindVertexArray(sea.vao);
-          gl.drawElements(gl.TRIANGLES, sea.count, gl.UNSIGNED_INT, 0);
-        }
       }
+    }
+    if (drawn.length) {
+      const W = this.theme.sea;
+      const sp = this.seaProg.use();
+      this.litUniforms(sp, f);
+      sp.f('uDeep', ...W.deep)
+        .f('uMid', ...W.mid)
+        .f('uFoam', ...W.foam)
+        .f('uGlow', W.glow ? 1 : 0)
+        .f('uFoamGlow', W.foamGlow ? 1 : 0)
+        .f('uCell', CHUNK_W / CHUNK_COLS)
+        .f('uCols', CHUNK_COLS)
+        .f('uFront', Z_FRONT);
+      gl.bindVertexArray(this.sea.vao);
+      for (const x0 of drawn) {
+        sp.m4('uModel', model(x0, 0, 0, 0, 0, 0, 1, this.m));
+        gl.drawElements(gl.TRIANGLES, this.sea.count, gl.UNSIGNED_INT, 0);
+      }
+      this.mesh.use();
     }
     // Models.
     for (const d of f.models) {
@@ -457,8 +512,9 @@ export class Renderer {
     gl.disable(gl.BLEND);
     gl.depthMask(true);
 
-    // Post into B.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboB);
+    // Post straight into the (low-res) canvas.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.lw, this.lh);
     gl.disable(gl.DEPTH_TEST);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.colA);
@@ -477,15 +533,5 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, null);
-
-    // Blow up to the canvas, centred, nearest-neighbour.
-    const W = this.lw * this.scale;
-    const H = this.lh * this.scale;
-    const ox = Math.floor((this.canvas.width - W) / 2);
-    const oy = Math.floor((this.canvas.height - H) / 2);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.fboB);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-    gl.blitFramebuffer(0, 0, this.lw, this.lh, ox, oy, ox + W, oy + H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 }
