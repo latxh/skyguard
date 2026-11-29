@@ -172,8 +172,11 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
   ctx.fillRect(0, H - 51, W, 46);
   drawTextCentred(ctx, 'THE ALIENS ARE TAKING OUR PEOPLE', W / 2, y, INK);
   drawTextCentred(ctx, 'SHOOT THEM DOWN  CATCH THE FALLING  BRING THEM HOME', W / 2, y + 11, DIM);
+  // Two short lines, so they fit between the INSTALL button and the right edge on narrow screens.
   const showing = sectionOf(1 + 5 * (Math.max(0, Math.floor(t / 9)) % 5)).name;
-  drawTextCentred(ctx, `5 PLANETS  5 BOSSES   NOW SHOWING ${showing}`, W / 2, g.hiscore ? 16 : 6, DIM);
+  const top = g.hiscore ? 17 : 6;
+  drawTextCentred(ctx, '5 PLANETS  5 BOSSES', W / 2, top, DIM);
+  drawTextCentred(ctx, `NOW SHOWING ${showing}`, W / 2, top + 10, DIM);
   // Difficulty picker.
   const items = DIFFICULTIES.map((d) => RULES[d].label);
   const gap = 14;

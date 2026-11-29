@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 — 2026-11-28
+
+- Title screen: the "5 planets 5 bosses / now showing" line is split in two so it no longer runs
+  into the INSTALL APP button on narrow screens.
+
 ## 0.6.0 — 2026-11-28
 
 Branding.

@@ -1,7 +1,7 @@
 {
   "name": "skyguard",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Skyguard \u2014 a 3D pixel-art arcade shooter for the browser, a spiritual successor to Defender.",
   "type": "module",
   "packageManager": "pnpm@11.10.0",
