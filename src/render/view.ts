@@ -128,6 +128,14 @@ export class View {
   mode: CameraMode = 'side';
   private camTurn = 1;
   private followY = 60;
+  /**
+   * Sky scroll: camX unwrapped. camX wraps at WORLD_W, and the sky layers (stars, moon, gas
+   * giant, sun, aurora, nebula) aren't periodic in WORLD_W, so feeding them camX made them
+   * jump each lap. Only the side view's travel counts: the chase and cockpit cameras look
+   * along x, where flying forward doesn't move a sky at infinity.
+   */
+  private skyX = 0;
+  private skyCamX: number | null = null;
   /** The planet on show, and every planet's landscape built so far. */
   theme = -1;
   terrain!: Terrain;
@@ -527,6 +535,11 @@ export class View {
     // mountains; both a little slower than the ship itself.
     this.camTurn += (s.facing - this.camTurn) * ease(3.4, dt);
     this.followY += (s.y - this.followY) * ease(4, dt);
+    if (this.skyCamX !== null) this.skyX += deltaX(this.skyCamX, camX) * w.side;
+    this.skyCamX = camX;
+    // Keep it small enough for float32 in the shader. Dropping whole 1e5s is seamless for the
+    // moon, gas giant and sun; the stars re-roll, but only after ~400 laps one way.
+    if (Math.abs(this.skyX) > 1e6) this.skyX %= 1e5;
 
     const sh = this.shake;
     const jx = (Math.random() - 0.5) * sh;
@@ -538,7 +551,7 @@ export class View {
       curveX: camX,
       curve: CURVE,
       chase: 0,
-      skyScroll: camX,
+      skyScroll: this.skyX,
     };
     if (w.side === 1) return side;
 
@@ -546,7 +559,7 @@ export class View {
     const ca = Math.cos(a);
     const sa = Math.sin(a);
     const sx = camX + deltaX(camX, s.x);
-    const skyScroll = (a / Math.PI) * 15000;
+    const skyScroll = this.skyX + (a / Math.PI) * 15000;
     const poses: [Cam, number][] = [[side, w.side]];
 
     if (w.chase > 0) {

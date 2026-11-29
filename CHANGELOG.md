@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.6 — 2026-11-28
+
+- The moon, gas giant, sun, stars, aurora and nebula no longer jump when you fly all the way round
+  the planet: the sky now scrolls with the distance flown instead of the wrapped position.
+
 ## 0.6.5 — 2026-11-28
 
 - Lives are pixel-art hearts instead of little ships.
