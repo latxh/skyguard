@@ -1,4 +1,5 @@
 /** Every voxel model in the game, built in code from a shared palette. */
+import { LOGO_ART, LOGO_COLOURS } from './logoArt';
 import { hex, type PaletteEntry, VoxelGrid } from './voxel';
 
 export const PAL = {
@@ -144,6 +145,13 @@ PALETTE[PAL.prismCore] = hex('#e9fbff', true);
 PALETTE[PAL.shard] = hex('#7fd0f5');
 PALETTE[PAL.hullMid] = hex('#b7bfd3');
 PALETTE[PAL.amberGlow] = hex('#ffb347', true);
+// The title wordmark's face colours (scripts/logo.py), its dark-red sides and black backing plate.
+const LOGO_BASE = PALETTE.length;
+LOGO_COLOURS.forEach((c, i) => (PALETTE[LOGO_BASE + i] = hex(c)));
+const LOGO_SIDE = PALETTE.length;
+PALETTE[LOGO_SIDE] = hex('#9a2a0c');
+PALETTE[LOGO_SIDE + 1] = hex('#6e1a08');
+PALETTE[LOGO_SIDE + 2] = hex('#1a0905');
 
 /** The player's ship. Nose points +x. 17 × 7 × 9 voxels. */
 export function shipModel(): VoxelGrid {
@@ -296,6 +304,34 @@ export function crystalModel(seed: number): VoxelGrid {
   g.box(1, 0, 2, 1, 3, 2, PAL.crystal);
   g.box(3, 0, 1, 3, 2 + (seed % 3), 1, PAL.crystal);
   g.box(2, 0, 3, 2, 2, 3, PAL.purple);
+  return g;
+}
+
+/**
+ * The SKYGUARD wordmark in voxels: each letter pixel is a column `depth` deep with its painted
+ * colour on the front and dark red behind, standing on a 2-deep black plate that rims the letters
+ * like the 2D logo's outline.
+ */
+export function logoModel(depth = 5): VoxelGrid {
+  const h = LOGO_ART.length;
+  const w = LOGO_ART[0].length;
+  const g = new VoxelGrid(w, h, depth);
+  for (let r = 0; r < h; r++)
+    for (let c = 0; c < w; c++) {
+      const ch = LOGO_ART[r][c];
+      const y = h - 1 - r;
+      if (ch === '#') {
+        g.box(c, y, 0, c, y, 1, LOGO_SIDE + 2);
+      } else if (ch !== '.') {
+        for (let z = 0; z < depth; z++)
+          g.set(
+            c,
+            y,
+            z,
+            z === depth - 1 ? LOGO_BASE + ch.charCodeAt(0) - 97 : z >= depth - 3 ? LOGO_SIDE : LOGO_SIDE + 1,
+          );
+      }
+    }
   return g;
 }
 

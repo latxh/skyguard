@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 — 2026-11-28
+
+Branding.
+
+- A new SKYGUARD logo: chunky hand-drawn pixel letters, gold to orange, bevelled, with a black
+  outline. On the title screen it floats in the world as a lit voxel model, swaying in front of the
+  planet like the old one. `scripts/logo.py` draws it (SVG and PNGs in `public/brand/`) and writes
+  the voxel data the game uses (`src/render/logoArt.ts`).
+- New favicon and app icons: the logo's S on a purple plate (including the maskable Android icon).
+- A share image for link previews (`og.png`, Open Graph and Twitter tags): the five planets in
+  stair-stepped diagonal slices under the logo. `scripts/og/` makes it.
+
 ## 0.5.2 — 2026-11-28
 
 - `?debug` panel for testing (top right; `hides and shows it): pick any wave (boss waves marked ★),
