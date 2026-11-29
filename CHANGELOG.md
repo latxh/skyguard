@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2 — 2026-11-28
+
+- `?debug` panel for testing (top right; `hides and shows it): pick any wave (boss waves marked ★),
+jump to the start of any planet or straight to its boss, and choose which time round the tour
+(later tours are tougher). Boss buttons take a quarter off, drop it just under half (angry mode) or
+kill it. Cheats: god mode, +3 ships, +3 bombs, clear the wave, freeze.`?debug&wave=N` starts a
+  game at wave N.
+
 ## 0.5.1 — 2026-11-28
 
 - Install as an app: the title screen offers INSTALL APP (top left; I on a keyboard). On Chrome, Edge
