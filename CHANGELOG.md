@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3 — 2026-11-28
+
+- Title screen: the "5 planets 5 bosses" line is gone, and the high score names its difficulty first
+  ("EASY HIGH SCORE 12450").
+
 ## 0.6.2 — 2026-11-28
 
 - Title screen: the top line is just "5 planets 5 bosses" (the high score replaces it once you have
