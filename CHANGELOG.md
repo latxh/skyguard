@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 — 2026-11-28
+
+- Install as an app: the title screen offers INSTALL APP (top left; I on a keyboard). On Chrome, Edge
+  and Android it opens the browser's install dialog; on iPhone and iPad it shows how to use Share →
+  Add to Home Screen. X hides the offer for a week, and it never shows inside the installed app.
+- Manifest: an app id, categories and a maskable icon for Android's round and squircle icon shapes.
+
 ## 0.5.0 — 2026-11-28
 
 Planets and bosses.

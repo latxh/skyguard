@@ -28,6 +28,7 @@ pnpm build && pnpm preview   # http://localhost:5202
 | P / Esc       | pause                             |
 | M             | sound on/off                      |
 | C / V         | camera: side / chase / cockpit    |
+| I             | install as an app (title screen)  |
 
 The chase cam rides behind the ship looking down the lane; the cockpit view looks down the nose with a
 gunsight. Controls stay the same in every view (left/right fly that way along the ring); when the ship

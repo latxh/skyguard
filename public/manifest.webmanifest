@@ -1,4 +1,5 @@
 {
+  "id": "./",
   "name": "Skyguard",
   "short_name": "Skyguard",
   "description": "A 3D pixel-art arcade shooter: shoot the aliens, catch the falling, bring them home.",
@@ -8,9 +9,31 @@
   "orientation": "landscape",
   "background_color": "#07031a",
   "theme_color": "#07031a",
+  "categories": [
+    "games",
+    "entertainment"
+  ],
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

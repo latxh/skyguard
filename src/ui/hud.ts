@@ -8,6 +8,7 @@ import type { View } from '../render/view';
 import type { Terrain } from '../game/terrain';
 import { sectionOf } from '../game/sections';
 import { THEMES } from '../render/themes';
+import { install } from './install';
 
 const INK = '#f4f0ff';
 const GOLD = '#ffd34a';
@@ -81,6 +82,7 @@ export function drawHud(
 
   if (g.phase === 'title') {
     drawTitle(ctx, g, W, H, t);
+    drawInstall(ctx, W, H, L);
     return;
   }
 
@@ -221,6 +223,60 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
 }
 
 /** Defender's scanner: the whole planet in a strip, centred on the camera. */
+/** Title screen: an INSTALL button (and a close box), or the iOS how-to on top of everything. */
+function drawInstall(ctx: CanvasRenderingContext2D, W: number, H: number, L: number): void {
+  if (install.showHelp) {
+    ctx.fillStyle = 'rgba(7, 3, 26, 0.92)';
+    ctx.fillRect(0, 0, W, H);
+    const y = Math.round(H * 0.3);
+    drawTextCentred(ctx, 'INSTALL SKYGUARD', W / 2, y, GOLD, 2);
+    const lines: [string, string][] = [
+      ['1  TAP THE SHARE BUTTON', INK],
+      ['   IN SAFARI', DIM],
+      ['2  CHOOSE  ADD TO HOME SCREEN', INK],
+      ['3  OPEN SKYGUARD FROM YOUR', INK],
+      ['   HOME SCREEN FOR FULL SCREEN PLAY', DIM],
+    ];
+    const w = Math.max(...lines.map(([s]) => textWidth(s)));
+    const lx = Math.round(W / 2 - w / 2);
+    lines.forEach(([s, c], i) => drawText(ctx, s, lx, y + 26 + i * 11, c));
+    shareIcon(ctx, lx + textWidth(lines[0][0]) + 5, y + 23);
+    drawTextCentred(ctx, 'TAP ANYWHERE TO CLOSE', W / 2, y + 26 + lines.length * 11 + 12, DIM);
+    return;
+  }
+  if (install.mode === 'none') return;
+  const label = hudOptions.touch ? 'INSTALL APP' : 'I  INSTALL APP';
+  const bw = textWidth(label) + 10;
+  const x = L;
+  const y = 5;
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(x, y, bw, 12);
+  drawText(ctx, label, x + 5, y + 2, '#1a0f3a', 1, null);
+  hudHits.push({ id: 'install', x: x - 4, y: y - 4, w: bw + 8, h: 20 });
+  // Close box: "not now".
+  const cx = x + bw + 3;
+  ctx.fillStyle = 'rgba(8, 4, 26, 0.75)';
+  ctx.fillRect(cx, y, 12, 12);
+  drawText(ctx, 'X', cx + 4, y + 2, DIM, 1, null);
+  hudHits.push({ id: 'installX', x: cx - 2, y: y - 4, w: 18, h: 20 });
+}
+
+/** Safari's share button: a box with an arrow coming up out of it. */
+function shareIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.fillStyle = '#59e2ff';
+  // Arrow.
+  ctx.fillRect(x + 4, y, 1, 8);
+  ctx.fillRect(x + 3, y + 1, 3, 1);
+  ctx.fillRect(x + 2, y + 2, 1, 1);
+  ctx.fillRect(x + 6, y + 2, 1, 1);
+  // Open box.
+  ctx.fillRect(x, y + 4, 3, 1);
+  ctx.fillRect(x + 6, y + 4, 3, 1);
+  ctx.fillRect(x, y + 4, 1, 7);
+  ctx.fillRect(x + 8, y + 4, 1, 7);
+  ctx.fillRect(x, y + 10, 9, 1);
+}
+
 /** The boss's health along the bottom of the screen. */
 function drawBossBar(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number, t: number): void {
   const b = g.boss!;

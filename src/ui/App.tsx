@@ -6,6 +6,7 @@ import { Renderer } from '../render/Renderer';
 import { CAMERA_MODES, CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode } from '../render/view';
 import { drawHud, hudHits, hudOptions } from './hud';
 import { Keys } from './keys';
+import { dismissInstall, initInstall, install, startInstall } from './install';
 import { isTouchDevice, TouchControls } from './touch';
 
 const HISCORE_KEY = 'skyguard.hiscore.v1';
@@ -65,13 +66,26 @@ export function App() {
     window.addEventListener('touchstart', onTouchStart, { passive: true });
     const noMenu = (e: Event) => e.preventDefault();
     window.addEventListener('contextmenu', noMenu);
-    /** Taps on the canvas: menus, title picker, resume. */
+    const stopInstall = initInstall();
+    /** Taps on the canvas: menus, title picker, resume (and the install offer, by mouse too). */
     const onStageTap = (e: PointerEvent) => {
-      if (!hudOptions.touch || (e.target !== stage.querySelector('.stage__gl') && e.target !== stage)) return;
+      if (e.target !== stage.querySelector('.stage__gl') && e.target !== stage) return;
       if (hudOptions.portrait) return;
       const rect = hud.getBoundingClientRect();
       const x = ((e.clientX - rect.left) / rect.width) * hud.width;
       const y = ((e.clientY - rect.top) / rect.height) * hud.height;
+      if (game.phase === 'title') {
+        if (install.showHelp) {
+          install.showHelp = false;
+          return;
+        }
+        for (const h of hudHits) {
+          if (x < h.x || y < h.y || x > h.x + h.w || y > h.y + h.h) continue;
+          if (h.id === 'install') return startInstall();
+          if (h.id === 'installX') return dismissInstall();
+        }
+      }
+      if (!hudOptions.touch) return;
       if (paused) {
         paused = false;
         return;
@@ -166,6 +180,9 @@ export function App() {
       DIFFICULTIES.forEach((d, i) => {
         if (keys.take(`diff${i + 1}`)) game.setDifficulty(d);
       });
+      if (keys.take('install') && game.phase === 'title' && install.mode !== 'none') startInstall();
+      // The iOS how-to closes with any key too, and never lets Enter start the game behind it.
+      if (install.showHelp && keys.take('start')) install.showHelp = false;
       if (keys.take('camera')) {
         view.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(view.mode) + 1) % CAMERA_MODES.length];
         localStorage.setItem(CAMERA_KEY, view.mode);
@@ -214,6 +231,7 @@ export function App() {
       stage.removeEventListener('pointerdown', onStageTap);
       touch?.dispose();
       keys.dispose();
+      stopInstall();
     };
   }, []);
 
