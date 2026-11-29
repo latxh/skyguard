@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+  <body style="margin: 0; background: #000">
+    <canvas id="c" width="1200" height="630"></canvas>
+    <script>
+      const load = (s) =>
+        new Promise((r) => {
+          const i = new Image();
+          i.onload = () => r(i);
+          i.src = s;
+        });
+      (async () => {
+        const W = 1200,
+          H = 630,
+          N = 5,
+          SW = W / N;
+        const imgs = await Promise.all([0, 1, 2, 3, 4].map((k) => load(`og${k}.png`)));
+        const logo = await load('og0-logo.png');
+        const c = document.getElementById('c'),
+          ctx = c.getContext('2d');
+        const px = (img) => {
+          const t = document.createElement('canvas');
+          t.width = W;
+          t.height = H;
+          const x = t.getContext('2d');
+          x.drawImage(img, 0, 0);
+          return x.getImageData(0, 0, W, H).data;
+        };
+        // Each biome takes its own vertical slice, cut from the middle of its screenshot.
+        imgs.forEach((img, k) => ctx.drawImage(img, (W - SW) / 2, 0, SW, H, k * SW, 0, SW, H));
+        // Dividers: a dark seam with a faint light edge.
+        for (let k = 1; k < N; k++) {
+          ctx.fillStyle = '#07031a';
+          ctx.fillRect(k * SW - 2, 0, 4, H);
+          ctx.fillStyle = 'rgba(255,240,200,0.18)';
+          ctx.fillRect(k * SW + 2, 0, 2, H);
+        }
+        // The logo: every pixel that changed when it was drawn.
+        const a = px(imgs[0]),
+          b = px(logo);
+        const out = ctx.getImageData(0, 0, W, H),
+          o = out.data;
+        for (let i = 0; i < a.length; i += 4) {
+          const d = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+          if (d > 30) {
+            o[i] = b[i];
+            o[i + 1] = b[i + 1];
+            o[i + 2] = b[i + 2];
+          }
+        }
+        ctx.putImageData(out, 0, 0);
+        document.title = 'done';
+      })();
+    </script>
+  </body>
+</html>
