@@ -8,7 +8,6 @@ import type { View } from '../render/view';
 import type { Terrain } from '../game/terrain';
 import { sectionOf } from '../game/sections';
 import { THEMES } from '../render/themes';
-import logoUrl from './logo.png';
 
 const INK = '#f4f0ff';
 const GOLD = '#ffd34a';
@@ -17,9 +16,6 @@ const RED = '#ff5a4e';
 
 /** Set by the app: touch controls on, phone held upright, and the notch insets in HUD pixels. */
 export const hudOptions = { touch: false, portrait: false, safeL: 0, safeR: 0 };
-
-/** The SKYGUARD wordmark (made by scripts/logo.py), drawn at a whole-number scale. */
-const logo = typeof Image === 'undefined' ? null : Object.assign(new Image(), { src: logoUrl });
 
 /** Tappable regions drawn this frame (title screen), in HUD pixels. */
 export const hudHits: { id: string; x: number; y: number; w: number; h: number }[] = [];
@@ -174,18 +170,6 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
   ctx.fillRect(0, H - 51, W, 46);
   drawTextCentred(ctx, 'THE ALIENS ARE TAKING OUR PEOPLE', W / 2, y, INK);
   drawTextCentred(ctx, 'SHOOT THEM DOWN  CATCH THE FALLING  BRING THEM HOME', W / 2, y + 11, DIM);
-  if (logo?.complete && logo.naturalWidth) {
-    const top = 24;
-    const room = y - 8 - top;
-    const s = Math.max(
-      1,
-      Math.min(Math.floor(room / logo.naturalHeight), Math.floor((W * 0.9) / logo.naturalWidth)),
-    );
-    const lw = logo.naturalWidth * s;
-    const lh = logo.naturalHeight * s;
-    const bob = Math.round(Math.sin(t * 1.3) * 2);
-    ctx.drawImage(logo, Math.round(W / 2 - lw / 2), top + Math.round((room - lh) / 2) + bob, lw, lh);
-  }
   const showing = sectionOf(1 + 5 * (Math.max(0, Math.floor(t / 9)) % 5)).name;
   drawTextCentred(ctx, `5 PLANETS  5 BOSSES   NOW SHOWING ${showing}`, W / 2, g.hiscore ? 16 : 6, DIM);
   // Difficulty picker.

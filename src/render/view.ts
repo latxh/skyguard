@@ -28,6 +28,7 @@ import {
   mutantModel,
   PAL,
   PALETTE,
+  logoModel,
   shipModel,
 } from './models';
 import { Particles } from './particles';
@@ -77,7 +78,7 @@ export interface Popup {
 }
 
 /** Voxel sizes per model. */
-const SIZE = { ship: 1.15, enemy: 1.15, human: 0.78 };
+const SIZE = { ship: 1.15, enemy: 1.15, human: 0.78, logo: 1.05 };
 
 export type CameraMode = 'side' | 'chase' | 'first';
 export const CAMERA_MODES: CameraMode[] = ['side', 'chase', 'first'];
@@ -156,6 +157,7 @@ export class View {
     r.addMesh('bomber', voxelMesh(bomberModel(), P, SIZE.enemy));
     r.addMesh('baiter', voxelMesh(baiterModel(), P, SIZE.enemy));
     for (let v = 0; v < 4; v++) r.addMesh(`human${v}`, voxelMesh(humanModel(v), P, SIZE.human, false));
+    r.addMesh('logo', voxelMesh(logoModel(), P, SIZE.logo, true, 0));
     this.useTheme(0);
   }
 
@@ -350,6 +352,18 @@ export class View {
     // The chase and cockpit cameras see a long way down the lane; the GPU clips what's off to the sides.
     const reach = cam.chase > 0 ? 950 : game.viewHalf * 1.3;
     const near = (x: number, m = 60) => Math.abs(deltaX(camX, x)) < reach + m;
+
+    // Title logo floats in front of the planet.
+    if (game.phase === 'title') {
+      models.push({
+        mesh: 'logo',
+        x: camX,
+        y: 92 + Math.sin(t * 1.3) * 2.5,
+        z: 40,
+        ry: Math.sin(t * 0.7) * 0.14,
+        rx: -0.1 + Math.sin(t * 0.9) * 0.04,
+      });
+    }
 
     // Ship.
     this.trailT += dt;
