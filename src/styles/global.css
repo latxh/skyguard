@@ -180,3 +180,117 @@ body {
 .touch__sys[data-off='true'] {
   opacity: 0.45;
 }
+
+/* ------------------------------------------------------------------ ?debug panel */
+
+.debug {
+  position: fixed;
+  top: 96px;
+  right: 8px;
+  z-index: 10;
+  width: 268px;
+  max-height: calc(100% - 112px);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid #6d5c92;
+  border-radius: 6px;
+  background: rgba(10, 4, 30, 0.86);
+  color: #f4f0ff;
+  font:
+    11px/1.3 ui-monospace,
+    Menlo,
+    monospace;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.debug[data-hidden='true'] {
+  display: none;
+}
+
+.debug__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.debug__head b {
+  color: #ffd34a;
+}
+
+.debug__status {
+  flex: 1;
+  color: #9d8fc9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.debug__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.debug__label {
+  width: 34px;
+  color: #9d8fc9;
+}
+
+.debug__title {
+  margin: 8px 0 3px;
+  color: #9d8fc9;
+}
+
+.debug__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+}
+
+.debug select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: #1a0f3a;
+  border: 1px solid #4a3d76;
+  border-radius: 3px;
+  padding: 2px;
+}
+
+.debug button {
+  font: inherit;
+  color: inherit;
+  background: #241650;
+  border: 1px solid #4a3d76;
+  border-radius: 3px;
+  padding: 3px 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.debug button:hover {
+  border-color: #ffd34a;
+}
+
+.debug__boss {
+  color: #ff8a7e !important;
+}
+
+.debug__boss[data-on='true'] {
+  border-color: #ff5a4e;
+  background: #4a1630;
+}
+
+.debug__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: 4px;
+  cursor: pointer;
+}

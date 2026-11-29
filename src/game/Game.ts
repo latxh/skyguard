@@ -248,6 +248,8 @@ export class Game {
   viewHalf = 140;
   leadFrac = 0.42;
   planetDestroyed = false;
+  /** `?debug` cheat: nothing can hit the ship. */
+  god = false;
   ship: Ship;
   lasers: Laser[] = [];
   humans: Human[] = [];
@@ -1031,7 +1033,7 @@ export class Game {
 
   private collideShip(): void {
     const s = this.ship;
-    if (!s.alive || s.invuln > 0) return;
+    if (!s.alive || s.invuln > 0 || this.god) return;
     const hit = (x: number, y: number, rx: number, ry: number) =>
       Math.abs(deltaX(s.x, x)) < (8 + rx) * this.D.hitbox && Math.abs(s.y - y) < (2.5 + ry) * this.D.hitbox;
     for (const e of this.enemies) {
@@ -1061,6 +1063,7 @@ export class Game {
   }
 
   killShip(): void {
+    if (this.god) return;
     const s = this.ship;
     if (!s.alive) return;
     s.alive = false;

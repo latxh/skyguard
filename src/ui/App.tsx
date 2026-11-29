@@ -5,6 +5,7 @@ import { Game } from '../game/Game';
 import { Renderer } from '../render/Renderer';
 import { CAMERA_MODES, CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode } from '../render/view';
 import { drawHud, hudHits, hudOptions } from './hud';
+import { DebugPanel, type DebugFlags } from './DebugPanel';
 import { Keys } from './keys';
 import { dismissInstall, initInstall, install, startInstall } from './install';
 import { isTouchDevice, TouchControls } from './touch';
@@ -128,7 +129,8 @@ export function App() {
       game.leadFrac = chase ? CHASE_LEAD_FRAC : 0.42;
     };
     /** `?debug`: freeze the simulation but keep rendering (for screenshots). */
-    const debug = { freeze: false };
+    const debug: DebugFlags = { freeze: false };
+    let panel: DebugPanel | null = null;
 
     const resize = () => {
       const dpr = window.devicePixelRatio || 1;
@@ -161,6 +163,9 @@ export function App() {
 
     // `?debug` exposes the game for poking at from the console.
     if (new URLSearchParams(location.search).has('debug')) {
+      panel = new DebugPanel(game, debug, () => {
+        paused = false;
+      });
       Object.assign(window, {
         skyguard: { game, view, renderer, debug, renderSfx: renderOffline, hudHits },
       });
@@ -211,6 +216,7 @@ export function App() {
       }
       renderer.render(view.frame(game, running ? dt : 0));
       drawHud(hctx, game, view, renderer, view.terrain, paused);
+      panel?.update();
     };
     raf = requestAnimationFrame(loop);
 
@@ -230,6 +236,7 @@ export function App() {
       window.removeEventListener('contextmenu', noMenu);
       stage.removeEventListener('pointerdown', onStageTap);
       touch?.dispose();
+      panel?.dispose();
       keys.dispose();
       stopInstall();
     };
