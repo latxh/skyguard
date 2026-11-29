@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.4 — 2026-11-28
+
+- iPhone/iPad: double-tapping (or pinching) the screen no longer zooms the page in. Safari ignores
+  `user-scalable=no`, so the game now cancels those browser gestures itself.
+
 ## 0.6.3 — 2026-11-28
 
 - Title screen: the "5 planets 5 bosses" line is gone, and the high score names its difficulty first

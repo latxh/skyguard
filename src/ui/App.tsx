@@ -7,6 +7,7 @@ import { CAMERA_MODES, CHASE_LEAD_FRAC, CHASE_VIEW_HALF, View, type CameraMode }
 import { drawHud, hudHits, hudOptions } from './hud';
 import { DebugPanel, type DebugFlags } from './DebugPanel';
 import { Keys } from './keys';
+import { blockBrowserZoom } from './noZoom';
 import { dismissInstall, initInstall, install, startInstall } from './install';
 import { isTouchDevice, TouchControls } from './touch';
 
@@ -68,6 +69,7 @@ export function App() {
     const noMenu = (e: Event) => e.preventDefault();
     window.addEventListener('contextmenu', noMenu);
     const stopInstall = initInstall();
+    const stopZoomBlock = blockBrowserZoom();
     /** Taps on the canvas: menus, title picker, resume (and the install offer, by mouse too). */
     const onStageTap = (e: PointerEvent) => {
       if (e.target !== stage.querySelector('.stage__gl') && e.target !== stage) return;
@@ -239,6 +241,7 @@ export function App() {
       panel?.dispose();
       keys.dispose();
       stopInstall();
+      stopZoomBlock();
     };
   }, []);
 
