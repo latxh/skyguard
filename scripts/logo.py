@@ -191,7 +191,7 @@ SHIP_COL = {
 }
 
 
-def build(lines, gap=1, line_gap=4, depth=2, ship=None):
+def build(lines, gap=1, line_gap=4, depth=2, ship=None, shadow=True, heavy=True):
     """lines: [(text, [per-letter dy])]. Returns (w, h, pixels[y][x] RGBA)."""
     letters = []  # (x0, y0, glyph rows)
     widths = []
@@ -242,22 +242,23 @@ def build(lines, gap=1, line_gap=4, depth=2, ship=None):
     # Outline: 8-neighbour dilation, heavier below and to the left.
     outline = set()
     for (x, y) in solid:
-        for ox in (-2, -1, 0, 1):
-            for oy in (-1, 0, 1, 2):
+        for ox in (-2, -1, 0, 1) if heavy else (-1, 0, 1):
+            for oy in (-1, 0, 1, 2) if heavy else (-1, 0, 1):
                 if ox == -2 and oy < 1:
                     continue
                 p = (x + ox, y + oy)
                 if p not in solid:
                     outline.add(p)
     body = solid | outline
-    shadow = set()
-    for s_ in range(1, 4):
-        shadow |= {(x - s_, y + s_) for (x, y) in body}
-    shadow -= body
+    drop = set()
+    if shadow:
+        for s_ in range(1, 4):
+            drop |= {(x - s_, y + s_) for (x, y) in body}
+        drop -= body
 
     px = [[(0, 0, 0, 0)] * W for _ in range(H)]
     face_col = build.face = {}
-    for (x, y) in shadow:
+    for (x, y) in drop:
         px[y][x] = SHADOW
     for (x, y) in outline:
         px[y][x] = OUTLINE
@@ -390,52 +391,25 @@ def lerp(a, b, t):
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3)) + (255,)
 
 
-def icon(n=32):
-    """App icon / favicon: the logo's S on a night-sky tile, a ringed planet peeking in."""
-    W, H, px = build([('$', [0], [0])], depth=1)
+def icon(n=32, rounded=False):
+    """App icon / favicon: the logo's S, outlined, centred on a purple backplate."""
+    W, H, px = build([('$', [0], [0])], depth=1, shadow=False, heavy=False)
     xs = [x for y in range(H) for x in range(W) if px[y][x][3]]
     ys = [y for y in range(H) for x in range(W) if px[y][x][3]]
     s = [row[min(xs):max(xs) + 1] for row in px[min(ys):max(ys) + 1]]
     sw, sh = len(s[0]), len(s)
-    top, mid, low = hexc('#07031a'), hexc('#2b1352'), hexc('#a8407e')
-    img = []
-    for y in range(n):
-        t = y / (n - 1)
-        # Banded sky (no smooth gradient: it's pixel art).
-        t = round(t * 6) / 6
-        c = lerp(top, mid, t / 0.6) if t < 0.6 else lerp(mid, low, (t - 0.6) / 0.4)
-        img.append([c] * n)
-    # Stars.
-    for (x, y) in ((29, 2), (24, 1), (30, 9), (19, 2), (2, 14)):
-        img[y][x] = hexc('#e9e4ff') if (x + y) % 3 else hexc('#9d8fc9')
-    # A ringed planet in the top-right corner, like the title sky.
-    for y in range(n):
-        for x in range(n):
-            dx, dy = x - 4.5, y - 4.5
-            if dx * dx + dy * dy <= 13:
-                img[y][x] = hexc('#c47a4a') if dy < -1 else hexc('#9a5034') if dy < 1.5 else hexc('#6b3324')
-    for x in range(0, 11):
-        y = round(4.5 + (x - 4.5) * -0.35)
-        if 0 <= y < n:
-            img[y][x] = hexc('#e8b58a')
-    # Purple voxel hills along the bottom.
-    hills = [4, 4, 5, 5, 6, 6, 5, 4, 4, 3, 3, 4, 5, 5, 6, 5, 4, 3, 3, 4, 4, 5, 6, 6, 7, 6, 5, 4, 4, 3, 3, 4]
-    for x in range(n):
-        for y in range(n - hills[x % len(hills)], n):
-            img[y][x] = hexc('#3a2470') if y < n - 1 else hexc('#2a1a55')
-    ox, oy = (n - sw) // 2 + 2, (n - sh) // 2 + 1
+    plate = hexc('#3b1d73')
+    img = [[plate] * n for _ in range(n)]
+    if rounded:
+        clear = (0, 0, 0, 0)
+        for (x, y) in ((0, 0), (1, 0), (0, 1)):
+            for (X, Y) in ((x, y), (n - 1 - x, y), (x, n - 1 - y), (n - 1 - x, n - 1 - y)):
+                img[Y][X] = clear
+    ox, oy = (n - sw + 1) // 2, (n - sh + 1) // 2
     for y in range(sh):
         for x in range(sw):
-            c = s[y][x]
-            if c[3] == 0:
-                continue
-            X, Y = ox + x, oy + y
-            if 0 <= X < n and 0 <= Y < n:
-                if c[3] < 255:
-                    a = c[3] / 255
-                    b = img[Y][X]
-                    c = tuple(round(c[i] * a + b[i] * (1 - a)) for i in range(3)) + (255,)
-                img[Y][X] = c
+            if s[y][x][3]:
+                img[oy + y][ox + x] = s[y][x]
     return n, n, img
 
 
@@ -446,14 +420,15 @@ if __name__ == '__main__':
         ('SKY', [1, 0, 1], [-0.12, 0, 0.12]),
         ('GUARD', [3, 1, 0, 1, 3], [-0.18, -0.08, 0, 0.08, 0.18]),
     ]
-    n, _, ic = icon()
+    n, _, ic = icon(rounded=True)
     pub = os.path.join(root, '..')
     write_svg(os.path.join(pub, 'icon.svg'), n, n, ic)
+    write_png(os.path.join(root, 'icon-preview.png'), n, n, ic, scale=16)
+    n, _, ic = icon()  # full bleed: iOS and Android round the corners themselves
     for size in (180, 192, 512):
         sc = size // n
         big = [[ic[y // sc * 0 + min(n - 1, (y - (size - n * sc) // 2) // sc)][min(n - 1, max(0, (x - (size - n * sc) // 2) // sc))] for x in range(size)] for y in range(size)]
         write_png(os.path.join(pub, f'icon-{size}.png'), size, size, big)
-    write_png(os.path.join(root, 'icon-preview.png'), n, n, ic, scale=16)
     for name, ship in (('logo', None), ('logo-ship', (50, 0))):
         W, H, px = build(WORDS, ship=ship)
         write_svg(os.path.join(root, f'{name}.svg'), W, H, px)

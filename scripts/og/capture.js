@@ -8,30 +8,18 @@ async (page) => {
       if (!c.getContext('webgl2')) c.style.visibility = 'hidden';
     sg.debug.freeze = true;
     const f0 = sg.view.frame.bind(sg.view);
-    window.ogLogo = false;
     sg.view.frame = (g, dt) => {
       const f = f0(g, dt);
-      const i = f.models.findIndex((m) => m.mesh === 'logo');
-      if (i >= 0) {
-        if (!window.ogLogo) f.models.splice(i, 1);
-        else Object.assign(f.models[i], { s: 1.45, y: 80, ry: 0, rx: -0.1 });
-      }
+      // No 3D logo (the flat one goes on top) and no people (they'd stand in the same spot on every planet).
+      f.models = f.models.filter((m) => m.mesh !== 'logo' && !m.mesh.startsWith('human'));
       return f;
     };
   });
   for (let k = 0; k < 5; k++) {
-    for (const logo of k === 0 ? [false, true] : [false]) {
-      await page.evaluate(
-        ([k, logo]) => {
-          window.ogLogo = logo;
-          window.skyguard.game.time = 9 * k + 4.5;
-        },
-        [k, logo],
-      );
-      await page.waitForTimeout(400);
-      await page.evaluate(() => (window.skyguard.view.flash[3] = 0));
-      await page.waitForTimeout(400);
-      await page.screenshot({ path: `/tmp/sg/dist/og${k}${logo ? '-logo' : ''}.png` });
-    }
+    await page.evaluate((k) => (window.skyguard.game.time = 9 * k + 4.5), k);
+    await page.waitForTimeout(400);
+    await page.evaluate(() => (window.skyguard.view.flash[3] = 0));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `/tmp/sg/dist/og${k}.png` });
   }
-};
+}
