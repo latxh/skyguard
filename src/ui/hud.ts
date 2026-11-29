@@ -172,8 +172,6 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
   ctx.fillRect(0, H - 51, W, 46);
   drawTextCentred(ctx, 'THE ALIENS ARE TAKING OUR PEOPLE', W / 2, y, INK);
   drawTextCentred(ctx, 'SHOOT THEM DOWN  CATCH THE FALLING  BRING THEM HOME', W / 2, y + 11, DIM);
-  const showing = sectionOf(1 + 5 * (Math.max(0, Math.floor(t / 9)) % 5)).name;
-  drawTextCentred(ctx, `5 PLANETS  5 BOSSES   NOW SHOWING ${showing}`, W / 2, g.hiscore ? 16 : 6, DIM);
   // Difficulty picker.
   const items = DIFFICULTIES.map((d) => RULES[d].label);
   const gap = 14;
@@ -207,7 +205,7 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
     ];
     touchKeys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 26 + i * 10, DIM));
     if (g.hiscore)
-      drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}  ${RULES[g.difficulty].label}`, W / 2, 6, INK);
+      drawTextCentred(ctx, `${RULES[g.difficulty].label} HIGH SCORE ${g.hiscore}`, W / 2, 6, INK);
     return;
   }
   drawTextCentred(ctx, '< >  OR 1 2 3  TO CHOOSE', W / 2, y + 38, DIM);
@@ -219,7 +217,7 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
     'C  CAMERA    P  PAUSE    M  SOUND',
   ];
   keys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 46 + i * 10, DIM));
-  if (g.hiscore) drawTextCentred(ctx, `HIGH SCORE ${g.hiscore}  ${RULES[g.difficulty].label}`, W / 2, 6, INK);
+  if (g.hiscore) drawTextCentred(ctx, `${RULES[g.difficulty].label} HIGH SCORE ${g.hiscore}`, W / 2, 6, INK);
 }
 
 /** Defender's scanner: the whole planet in a strip, centred on the camera. */
