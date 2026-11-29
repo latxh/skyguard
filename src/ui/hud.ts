@@ -6,7 +6,6 @@ import { drawText, drawTextCentred, textWidth } from '../render/font';
 import type { Renderer } from '../render/Renderer';
 import type { View } from '../render/view';
 import type { Terrain } from '../game/terrain';
-import { sectionOf } from '../game/sections';
 import { THEMES } from '../render/themes';
 import { install } from './install';
 
@@ -16,7 +15,7 @@ const DIM = '#9d8fc9';
 const RED = '#ff5a4e';
 
 /** Set by the app: touch controls on, phone held upright, and the notch insets in HUD pixels. */
-export const hudOptions = { touch: false, portrait: false, safeL: 0, safeR: 0 };
+export const hudOptions = { touch: false, portrait: false, safeL: 0, safeR: 0, muted: false };
 
 /** Tappable regions drawn this frame (title screen), in HUD pixels. */
 export const hudHits: { id: string; x: number; y: number; w: number; h: number }[] = [];
@@ -30,14 +29,20 @@ const DOT: Record<string, string> = {
   ship: '#ffffff',
 };
 
-function shipIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-  ctx.fillStyle = '#e9edf5';
-  ctx.fillRect(x, y + 1, 7, 2);
-  ctx.fillRect(x + 1, y, 2, 1);
-  ctx.fillStyle = '#e5412f';
-  ctx.fillRect(x + 2, y + 2, 4, 1);
-  ctx.fillStyle = '#59e2ff';
-  ctx.fillRect(x + 4, y, 2, 1);
+/** A life: a little pixel heart, 7 × 6. */
+function heartIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  const rows = ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'];
+  ctx.fillStyle = '#ff4a5e';
+  rows.forEach((r, j) => {
+    for (let i = 0; i < r.length; i++) if (r[i] === '#') ctx.fillRect(x + i, y + j, 1, 1);
+  });
+  // Shine and a darker bottom edge.
+  ctx.fillStyle = '#ffc2cc';
+  ctx.fillRect(x + 1, y + 1, 1, 1);
+  ctx.fillStyle = '#b8243a';
+  ctx.fillRect(x + 2, y + 4, 1, 1);
+  ctx.fillRect(x + 4, y + 4, 1, 1);
+  ctx.fillRect(x + 3, y + 5, 1, 1);
 }
 
 function bombIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
@@ -88,16 +93,14 @@ export function drawHud(
 
   // Score + ships + bombs, top left.
   drawText(ctx, String(g.score).padStart(7, '0'), L, 5, INK);
-  for (let i = 0; i < Math.min(g.lives, 6); i++) shipIcon(ctx, L + i * 9, 15);
-  for (let i = 0; i < Math.min(g.bombs, 8); i++) bombIcon(ctx, L + i * 5, 21);
+  for (let i = 0; i < Math.min(g.lives, 6); i++) heartIcon(ctx, L + i * 9, 15);
+  for (let i = 0; i < Math.min(g.bombs, 8); i++) bombIcon(ctx, L + i * 5, 23);
 
-  // Wave + planet + humans left, top right.
+  // Wave + humans left, top right.
   const waveText = `WAVE ${g.wave}`;
   drawText(ctx, waveText, RX - textWidth(waveText), 5, INK);
   const diff = RULES[g.difficulty].label;
   drawText(ctx, diff, RX - textWidth(waveText) - 8 - textWidth(diff), 5, DIM);
-  const planet = sectionOf(g.wave).name;
-  drawText(ctx, planet, RX - textWidth(planet), 23, DIM);
   for (let i = 0; i < g.humans.length; i++) {
     const h = g.humans[i];
     const c =
@@ -152,26 +155,48 @@ export function drawHud(
       );
     }
   }
-  if (paused) {
-    drawTextCentred(ctx, 'PAUSED', W / 2, Math.round(H * 0.45), INK, 2);
-    drawTextCentred(
-      ctx,
-      hudOptions.touch ? 'TAP ANYWHERE TO RESUME' : 'P TO RESUME   M SOUND   C CAMERA',
-      W / 2,
-      Math.round(H * 0.45) + 20,
-      DIM,
-    );
-  }
+  if (paused) drawPauseMenu(ctx, W, H, view);
+}
+
+const CAMERA_LABEL: Record<string, string> = { side: 'SIDE', chase: 'CHASE', first: 'COCKPIT' };
+
+/** Pause: RESUME, sound on / off and the camera view, as buttons (tap or click; keys on desktop). */
+function drawPauseMenu(ctx: CanvasRenderingContext2D, W: number, H: number, view: View): void {
+  ctx.fillStyle = 'rgba(7, 3, 26, 0.55)';
+  ctx.fillRect(0, 0, W, H);
+  const top = Math.round(H * 0.3);
+  drawTextCentred(ctx, 'PAUSED', W / 2, top, INK, 2);
+  const keys = !hudOptions.touch;
+  const items: [string, string, boolean][] = [
+    ['resume', `${keys ? 'P  ' : ''}RESUME`, true],
+    ['sound', `${keys ? 'M  ' : ''}SOUND  ${hudOptions.muted ? 'OFF' : 'ON'}`, false],
+    ['camera', `${keys ? 'C  ' : ''}VIEW  ${CAMERA_LABEL[view.mode] ?? 'SIDE'}`, false],
+  ];
+  const bw = Math.max(...items.map(([, s]) => textWidth(s))) + 24;
+  const bx = Math.round(W / 2 - bw / 2);
+  items.forEach(([id, label, main], i) => {
+    const by = top + 26 + i * 22;
+    ctx.fillStyle = main ? GOLD : 'rgba(20, 10, 50, 0.9)';
+    ctx.fillRect(bx, by, bw, 16);
+    if (!main) {
+      ctx.fillStyle = '#6d5c92';
+      ctx.fillRect(bx, by, bw, 1);
+      ctx.fillRect(bx, by + 15, bw, 1);
+      ctx.fillRect(bx, by, 1, 16);
+      ctx.fillRect(bx + bw - 1, by, 1, 16);
+    }
+    drawTextCentred(ctx, label, W / 2, by + 5, main ? '#1a0f3a' : INK);
+    hudHits.push({ id, x: bx - 4, y: by - 3, w: bw + 8, h: 22 });
+  });
 }
 
 function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number, t: number): void {
   const y = Math.round(H * 0.5);
   // Dark bands behind the text so it reads over the scenery.
   ctx.fillStyle = 'rgba(8, 4, 26, 0.6)';
-  ctx.fillRect(0, y - 5, W, 66);
-  ctx.fillRect(0, H - 51, W, 46);
+  ctx.fillRect(0, y - 5, W, hudOptions.touch ? 60 : 55);
+  if (!hudOptions.touch) ctx.fillRect(0, H - 51, W, 46);
   drawTextCentred(ctx, 'THE ALIENS ARE TAKING OUR PEOPLE', W / 2, y, INK);
-  drawTextCentred(ctx, 'SHOOT THEM DOWN  CATCH THE FALLING  BRING THEM HOME', W / 2, y + 11, DIM);
   // Difficulty picker.
   const items = DIFFICULTIES.map((d) => RULES[d].label);
   const gap = 14;
@@ -182,10 +207,10 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
     const w = textWidth(items[i]);
     if (on) {
       ctx.fillStyle = GOLD;
-      ctx.fillRect(x - 3, y + 23, w + 6, 11);
+      ctx.fillRect(x - 3, y + 12, w + 6, 11);
     }
-    drawText(ctx, items[i], x, y + 25, on ? '#1a0f3a' : DIM, 1, on ? null : undefined);
-    hudHits.push({ id: d, x: x - 7, y: y + 18, w: w + 14, h: 21 });
+    drawText(ctx, items[i], x, y + 14, on ? '#1a0f3a' : DIM, 1, on ? null : undefined);
+    hudHits.push({ id: d, x: x - 7, y: y + 7, w: w + 14, h: 21 });
     x += w + gap;
   });
   if (hudOptions.touch) {
@@ -193,23 +218,18 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
     const label = 'START';
     const bw = textWidth(label, 2) + 16;
     const bx = Math.round(W / 2 - bw / 2);
-    const by = y + 39;
+    const by = y + 30;
     const pulse = Math.floor(t * 2) % 2;
     ctx.fillStyle = pulse ? GOLD : '#e8b52e';
     ctx.fillRect(bx, by, bw, 20);
     drawText(ctx, label, bx + 8, by + 3, '#1a0f3a', 2, null);
     hudHits.push({ id: 'start', x: bx - 6, y: by - 4, w: bw + 12, h: 28 });
-    const touchKeys = [
-      'LEFT THUMB  FLY    FIRE  BOMB  HYPER  ON THE RIGHT',
-      'CAM  CHANGES THE VIEW    II  PAUSES',
-    ];
-    touchKeys.forEach((k, i) => drawTextCentred(ctx, k, W / 2, H - 26 + i * 10, DIM));
     if (g.hiscore)
       drawTextCentred(ctx, `${RULES[g.difficulty].label} HIGH SCORE ${g.hiscore}`, W / 2, 6, INK);
     return;
   }
-  drawTextCentred(ctx, '< >  OR 1 2 3  TO CHOOSE', W / 2, y + 38, DIM);
-  if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER TO START', W / 2, y + 50, GOLD);
+  drawTextCentred(ctx, '< >  OR 1 2 3  TO CHOOSE', W / 2, y + 27, DIM);
+  if (Math.floor(t * 2) % 2) drawTextCentred(ctx, 'PRESS ENTER TO START', W / 2, y + 39, GOLD);
   const keys = [
     'ARROWS OR WASD  FLY',
     'SPACE  FIRE',
@@ -220,7 +240,6 @@ function drawTitle(ctx: CanvasRenderingContext2D, g: Game, W: number, H: number,
   if (g.hiscore) drawTextCentred(ctx, `${RULES[g.difficulty].label} HIGH SCORE ${g.hiscore}`, W / 2, 6, INK);
 }
 
-/** Defender's scanner: the whole planet in a strip, centred on the camera. */
 /** Title screen: an INSTALL button (and a close box), or the iOS how-to on top of everything. */
 function drawInstall(ctx: CanvasRenderingContext2D, W: number, H: number, L: number): void {
   if (install.showHelp) {
@@ -294,6 +313,7 @@ function drawBossBar(ctx: CanvasRenderingContext2D, g: Game, W: number, H: numbe
   ctx.fillRect(bx + Math.round(bw / 2), by, 1, 4);
 }
 
+/** Defender's scanner: the whole planet in a strip, centred on the camera. */
 function drawScanner(
   ctx: CanvasRenderingContext2D,
   g: Game,

@@ -432,7 +432,6 @@ export class Game {
     }
     if (arrived || this.wave === 1) {
       this.banner(`SECTOR ${sectorNumber(this.wave)}`, section.name, 3);
-      this.subBanner = `WAVE ${this.wave}  PROTECT THE HUMANS`;
     } else {
       this.banner(`WAVE ${this.wave}`, this.planetDestroyed ? 'NO HUMANS LEFT' : 'PROTECT THE HUMANS', 2.4);
     }

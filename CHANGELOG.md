@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.5 — 2026-11-28
+
+- Lives are pixel-art hearts instead of little ships.
+- Pause menu with buttons: RESUME, SOUND ON / OFF and VIEW (side / chase / cockpit) — tap them on a
+  phone, click them or use P / M / C on a computer. The camera eases to the new view right away,
+  behind the menu. A stray tap outside the buttons no longer un-pauses.
+- Phones: the only button at the top during play is pause (sound and camera moved into the pause
+  menu).
+- Title screen: dropped the "shoot them down…" line; phones no longer list the controls.
+- Arriving on a planet just says SECTOR N and its name (no wave / "protect the humans" line).
+- HUD: the planet name under the wave number is gone.
+
 ## 0.6.4 — 2026-11-28
 
 - iPhone/iPad: double-tapping (or pinching) the screen no longer zooms the page in. Safari ignores

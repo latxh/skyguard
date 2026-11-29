@@ -320,7 +320,8 @@ export class View {
     }
   }
 
-  frame(game: Game, dt: number): Frame {
+  /** `camDt`: lets the camera keep easing while the game is paused (so a view change shows at once). */
+  frame(game: Game, dt: number, camDt = dt): Frame {
     // Which planet to show: the one we're on, or a slow tour of them all behind the title.
     const want =
       game.phase === 'title'
@@ -348,7 +349,7 @@ export class View {
     const t = game.time;
     const camX = game.camX;
     const s = game.ship;
-    const cam = this.camera(game, dt);
+    const cam = this.camera(game, camDt);
     // The chase and cockpit cameras see a long way down the lane; the GPU clips what's off to the sides.
     const reach = cam.chase > 0 ? 950 : game.viewHalf * 1.3;
     const near = (x: number, m = 60) => Math.abs(deltaX(camX, x)) < reach + m;

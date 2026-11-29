@@ -43,12 +43,10 @@ export class TouchControls {
   private knob: HTMLDivElement;
   private stickId: number | null = null;
   private origin = { x: 0, y: 0 };
-  private soundBtn: HTMLButtonElement;
 
   constructor(
     parent: HTMLElement,
     private readonly keys: Keys,
-    onSound: () => boolean,
   ) {
     const root = document.createElement('div');
     root.className = 'touch';
@@ -74,13 +72,10 @@ export class TouchControls {
     root.appendChild(this.tapButton('touch__btn touch__btn--bomb', 'BOMB', () => keys.press('bomb')));
     root.appendChild(this.tapButton('touch__btn touch__btn--hyper', 'HYPER', () => keys.press('hyper')));
 
-    // Top: small system buttons.
+    // Top: just a pause button (sound and camera live in the pause menu).
     const bar = document.createElement('div');
     bar.className = 'touch__bar';
     bar.appendChild(this.tapButton('touch__sys', 'II', () => keys.press('pause'), 'Pause'));
-    bar.appendChild(this.tapButton('touch__sys', 'CAM', () => keys.press('camera'), 'Camera'));
-    this.soundBtn = this.tapButton('touch__sys', 'SND', () => this.syncSound(onSound()), 'Sound');
-    bar.appendChild(this.soundBtn);
     root.appendChild(bar);
     parent.appendChild(root);
   }
@@ -89,10 +84,6 @@ export class TouchControls {
   setVisible(on: boolean): void {
     this.root.dataset.hidden = on ? 'false' : 'true';
     if (!on) this.releaseStick();
-  }
-
-  syncSound(on: boolean): void {
-    this.soundBtn.dataset.off = on ? 'false' : 'true';
   }
 
   dispose(): void {

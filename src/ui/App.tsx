@@ -55,8 +55,7 @@ export function App() {
     };
     const enableTouch = () => {
       if (touch) return;
-      touch = new TouchControls(stage, keys, toggleSound);
-      touch.syncSound(!sfx.muted);
+      touch = new TouchControls(stage, keys);
       hudOptions.touch = true;
     };
     if (isTouchDevice()) enableTouch();
@@ -88,11 +87,18 @@ export function App() {
           if (h.id === 'installX') return dismissInstall();
         }
       }
-      if (!hudOptions.touch) return;
       if (paused) {
-        paused = false;
+        // The pause menu's buttons (tap or click). Taps elsewhere do nothing, so a stray thumb
+        // doesn't throw you back into the game.
+        for (const h of hudHits) {
+          if (x < h.x || y < h.y || x > h.x + h.w || y > h.y + h.h) continue;
+          if (h.id === 'resume') paused = false;
+          else if (h.id === 'sound') toggleSound();
+          else if (h.id === 'camera') cycleCamera();
+        }
         return;
       }
+      if (!hudOptions.touch) return;
       if (game.phase === 'title') {
         for (const h of hudHits) {
           if (x < h.x || y < h.y || x > h.x + h.w || y > h.y + h.h) continue;
@@ -129,6 +135,12 @@ export function App() {
       const chase = view.mode !== 'side';
       game.viewHalf = chase ? CHASE_VIEW_HALF : renderer.viewHalf;
       game.leadFrac = chase ? CHASE_LEAD_FRAC : 0.42;
+    };
+    /** Side → chase → cockpit (C / V, or the pause menu); the pick is remembered. */
+    const cycleCamera = () => {
+      view.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(view.mode) + 1) % CAMERA_MODES.length];
+      localStorage.setItem(CAMERA_KEY, view.mode);
+      syncView();
     };
     /** `?debug`: freeze the simulation but keep rendering (for screenshots). */
     const debug: DebugFlags = { freeze: false };
@@ -180,21 +192,15 @@ export function App() {
       const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
       last = now;
       if (keys.take('pause') && game.phase !== 'title') paused = !paused;
-      if (keys.take('mute')) {
-        sfx.muted = !sfx.muted;
-        localStorage.setItem('skyguard.muted', sfx.muted ? '1' : '0');
-      }
+      if (keys.take('mute')) toggleSound();
       DIFFICULTIES.forEach((d, i) => {
         if (keys.take(`diff${i + 1}`)) game.setDifficulty(d);
       });
       if (keys.take('install') && game.phase === 'title' && install.mode !== 'none') startInstall();
       // The iOS how-to closes with any key too, and never lets Enter start the game behind it.
       if (install.showHelp && keys.take('start')) install.showHelp = false;
-      if (keys.take('camera')) {
-        view.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(view.mode) + 1) % CAMERA_MODES.length];
-        localStorage.setItem(CAMERA_KEY, view.mode);
-        syncView();
-      }
+      if (keys.take('camera')) cycleCamera();
+      hudOptions.muted = sfx.muted;
       touch?.setVisible(
         !paused &&
           !hudOptions.portrait &&
@@ -216,7 +222,7 @@ export function App() {
       } else {
         keys.read();
       }
-      renderer.render(view.frame(game, running ? dt : 0));
+      renderer.render(view.frame(game, running ? dt : 0, running || paused ? dt : 0));
       drawHud(hctx, game, view, renderer, view.terrain, paused);
       panel?.update();
     };
